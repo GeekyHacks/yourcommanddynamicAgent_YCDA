@@ -74,6 +74,26 @@ class AgentTests(unittest.TestCase):
         self.assertIn("contents", output)
         self.assertEqual(ask.call_args_list[0].args[0], "What should the agent do? ")
 
+    def test_guide_rejects_global_project_override(self):
+        with tempfile.TemporaryDirectory() as outside:
+            (Path(outside) / "secret.txt").write_text("outside", encoding="utf-8")
+            with mock.patch("builtins.input", side_effect=[f"--project {outside} inspect secret.txt", "quit"]):
+                result, output, error = self.run_agent("guide")
+        self.assertEqual(result, 0)
+        self.assertNotIn("outside", output)
+        self.assertIn("global option", error)
+
+    def test_invalid_configuration_reports_error(self):
+        directory = self.root / ".ycda"
+        directory.mkdir()
+        for value in ([], {"cpu": "1"}, {"memory_mb": -1}, {"input_price": "2"},
+                      {"hard_model": ""}, {"enabled": "false"}):
+            with self.subTest(value=value):
+                (directory / "config.json").write_text(json.dumps(value), encoding="utf-8")
+                result, _, error = self.run_agent("status")
+                self.assertEqual(result, 1)
+                self.assertIn("Invalid agent settings", error)
+
     @unittest.skipUnless(hasattr(os, "sched_getaffinity"), "Linux CPU affinity required")
     def test_cpu_limit_uses_available_cores(self):
         with mock.patch("ycda.os.sched_getaffinity", return_value={2, 4}), \
@@ -97,6 +117,14 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data), {
             "model": "chosen", "messages": [{"role": "user", "content": "hello"}],
         })
+
+    def test_prompt_handles_malformed_response(self):
+        response = io.BytesIO(b'{"choices": []}')
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), \
+                mock.patch("ycda.urllib.request.urlopen", return_value=response):
+            result, _, error = self.run_agent("prompt", "hello")
+        self.assertEqual(result, 1)
+        self.assertIn("invalid response", error)
 
     def test_config_symlink_cannot_escape_project(self):
         with tempfile.TemporaryDirectory() as outside:

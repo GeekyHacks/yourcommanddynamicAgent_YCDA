@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shlex
@@ -36,7 +37,24 @@ def load_config(root):
     if not path.exists():
         return DEFAULTS.copy()
     with path.open(encoding="utf-8") as file:
-        return {**DEFAULTS, **json.load(file)}
+        saved = json.load(file)
+    if not isinstance(saved, dict):
+        raise ValueError("Invalid agent settings: expected an object.")
+    config = {**DEFAULTS, **saved}
+    if not isinstance(config["enabled"], bool):
+        raise ValueError("Invalid agent settings: enabled must be a boolean.")
+    for name in ("cpu", "memory_mb"):
+        value = config[name]
+        if value is not None and (type(value) is not int or value <= 0):
+            raise ValueError(f"Invalid agent settings: {name} must be a positive integer or null.")
+    for name in ("easy_model", "medium_model", "hard_model"):
+        if not isinstance(config[name], str) or not config[name].strip():
+            raise ValueError(f"Invalid agent settings: {name} must be a nonempty string.")
+    for name in ("input_price", "output_price"):
+        value = config[name]
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            raise ValueError(f"Invalid agent settings: {name} must be a nonnegative number or null.")
+    return config
 
 
 def save_config(root, config):
@@ -176,7 +194,13 @@ def prompt(args, config):
         raise ValueError(f"Model request failed with HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
         raise ValueError("Model request failed; check the network connection.") from exc
-    print(result["choices"][0]["message"]["content"])
+    try:
+        content = result["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise ValueError
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ValueError("Model returned an invalid response.") from exc
+    print(content)
     if "usage" in result:
         print(f"Token usage: {json.dumps(result['usage'])}", file=sys.stderr)
 
@@ -189,11 +213,16 @@ def positive_int(value):
 
 
 def nonnegative_float(value):
-    import math
     number = float(value)
     if not math.isfinite(number) or number < 0:
         raise argparse.ArgumentTypeError("must be a finite nonnegative number")
     return number
+
+
+def nonempty_string(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value
 
 
 def guide(root):
@@ -214,6 +243,9 @@ def guide(root):
         try:
             parts = shlex.split(instruction)
             if not parts:
+                continue
+            if parts[0].startswith("-"):
+                print("Choose a tool, not a global option.", file=sys.stderr)
                 continue
             if parts[0] == "guide":
                 print("Already in the guide.")
@@ -237,7 +269,7 @@ def parser():
     settings.add_argument("--unlimited-cpu", action="store_true")
     settings.add_argument("--unlimited-memory", action="store_true")
     for difficulty in ("easy", "medium", "hard"):
-        settings.add_argument(f"--{difficulty}-model")
+        settings.add_argument(f"--{difficulty}-model", type=nonempty_string)
     settings.add_argument("--input-price", type=nonnegative_float, help="cost per million input tokens")
     settings.add_argument("--output-price", type=nonnegative_float, help="cost per million output tokens")
     analysis = commands.add_parser("analyze", help="write project analysis documentation")
@@ -257,7 +289,7 @@ def parser():
         item = commands.add_parser(name, help="estimate a task" if name == "estimate" else "send an instruction to OpenAI")
         item.add_argument("instruction")
         item.add_argument("--difficulty", choices=("easy", "medium", "hard"), default="medium")
-        item.add_argument("--model", help="override the configured model")
+        item.add_argument("--model", type=nonempty_string, help="override the configured model")
     return cli
 
 
