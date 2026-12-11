@@ -66,6 +66,21 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Estimated cost:", output)
         self.assertIn("Model: override", self.run_agent("estimate", "x", "--model", "override")[1])
 
+    def test_guide_prompts_for_and_runs_selected_tool(self):
+        (self.root / "example.txt").write_text("contents", encoding="utf-8")
+        with mock.patch("builtins.input", side_effect=["inspect example.txt", "quit"]) as ask:
+            result, output, _ = self.run_agent("guide")
+        self.assertEqual(result, 0)
+        self.assertIn("contents", output)
+        self.assertEqual(ask.call_args_list[0].args[0], "What should the agent do? ")
+
+    @unittest.skipUnless(hasattr(os, "sched_getaffinity"), "Linux CPU affinity required")
+    def test_cpu_limit_uses_available_cores(self):
+        with mock.patch("ycda.os.sched_getaffinity", return_value={2, 4}), \
+                mock.patch("ycda.os.sched_setaffinity") as set_affinity:
+            ycda.apply_limits({**ycda.DEFAULTS, "cpu": 1})
+        set_affinity.assert_called_once_with(0, {2})
+
     def test_prompt_sends_only_instruction_and_selected_model(self):
         response = io.BytesIO(json.dumps({
             "choices": [{"message": {"content": "answer"}}],

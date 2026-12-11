@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -123,7 +124,8 @@ def analyze(root, output_name):
         "Choose a task: inspect a file, replace text, add a test, run a command, or ask a model.\n"
         "Specify the goal, relevant paths, constraints, expected behavior, and acceptance tests. "
         "Use `ycda.py estimate` before a task; estimates are not guarantees. "
-        "Use `ycda.py --help` for the available tools and options.\n"
+        "Use `python3 ycda.py guide` for an interactive task prompt, or "
+        "`python3 ycda.py --help` for all available tools and options.\n"
     )
     for name, text in sections.items():
         directory = output / name
@@ -194,6 +196,33 @@ def nonnegative_float(value):
     return number
 
 
+def guide(root):
+    print("Describe the goal, paths, constraints, expected behavior, and acceptance tests.")
+    print("Choose a tool: analyze, inspect, replace, add-test, run, estimate, or prompt.")
+    print("Enter tool arguments as shown in --help; type 'help' or 'quit'.")
+    while True:
+        try:
+            instruction = input("What should the agent do? ")
+        except EOFError:
+            print()
+            return
+        if instruction.strip() in ("quit", "exit"):
+            return
+        if instruction.strip() == "help":
+            parser().print_help()
+            continue
+        try:
+            parts = shlex.split(instruction)
+            if not parts:
+                continue
+            if parts[0] == "guide":
+                print("Already in the guide.")
+                continue
+            main(["--project", str(root), *parts])
+        except (ValueError, SystemExit) as exc:
+            print(f"Invalid instruction: {exc}", file=sys.stderr)
+
+
 def parser():
     cli = argparse.ArgumentParser(description="User-directed project analysis and task tools.")
     cli.add_argument("--project", default=".", help="project root (default: current directory)")
@@ -201,6 +230,7 @@ def parser():
     commands.add_parser("status", help="show agent settings")
     commands.add_parser("on", help="enable task tools")
     commands.add_parser("off", help="disable task tools")
+    commands.add_parser("guide", help="ask for task instructions interactively")
     settings = commands.add_parser("configure", help="configure limits, models and prices")
     settings.add_argument("--cpu", type=positive_int, help="maximum number of CPU cores")
     settings.add_argument("--memory-mb", type=positive_int, help="address-space limit in MB")
@@ -262,7 +292,9 @@ def main(argv=None):
             if not config["enabled"]:
                 raise ValueError("Agent is off; use 'on' to enable task tools.")
             apply_limits(config)
-            if args.action == "analyze":
+            if args.action == "guide":
+                guide(root)
+            elif args.action == "analyze":
                 analyze(root, args.output)
             elif args.action == "inspect":
                 print(project_path(root, args.path).read_text(encoding="utf-8"), end="")
