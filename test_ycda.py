@@ -57,14 +57,12 @@ class AgentTests(unittest.TestCase):
         result, _, _ = self.run_agent("run", "--", sys.executable, "-c", "raise SystemExit(7)")
         self.assertEqual(result, 7)
 
-    def test_model_selection_and_estimates(self):
-        self.assertEqual(self.run_agent("configure", "--hard-model", "custom", "--input-price", "2",
-                                        "--output-price", "4")[0], 0)
+    def test_estimates_use_local_planning_heuristics(self):
         result, output, _ = self.run_agent("estimate", "implement feature", "--difficulty", "hard")
         self.assertEqual(result, 0)
-        self.assertIn("Model: custom", output)
-        self.assertIn("Estimated cost:", output)
-        self.assertIn("Model: override", self.run_agent("estimate", "x", "--model", "override")[1])
+        self.assertIn("Estimated input/output tokens:", output)
+        self.assertIn("Rough task time:", output)
+        self.assertNotIn("Model:", output)
 
     def test_guide_prompts_for_and_runs_selected_tool(self):
         (self.root / "example.txt").write_text("contents", encoding="utf-8")
@@ -86,13 +84,26 @@ class AgentTests(unittest.TestCase):
     def test_invalid_configuration_reports_error(self):
         directory = self.root / ".ycda"
         directory.mkdir()
-        for value in ([], {"cpu": "1"}, {"memory_mb": -1}, {"input_price": "2"},
-                      {"hard_model": ""}, {"enabled": "false"}):
+        for value in ([], {"cpu": "1"}, {"memory_mb": -1}, {"enabled": "false"}):
             with self.subTest(value=value):
                 (directory / "config.json").write_text(json.dumps(value), encoding="utf-8")
                 result, _, error = self.run_agent("status")
                 self.assertEqual(result, 1)
                 self.assertIn("Invalid agent settings", error)
+
+    def test_legacy_provider_settings_are_ignored(self):
+        directory = self.root / ".ycda"
+        directory.mkdir()
+        (directory / "config.json").write_text(json.dumps({
+            "easy_model": "old-provider-model",
+            "input_price": 123,
+            "output_price": 456,
+        }), encoding="utf-8")
+
+        result, output, _ = self.run_agent("status")
+
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(output), ycda.DEFAULTS)
 
     @unittest.skipUnless(hasattr(os, "sched_getaffinity"), "Linux CPU affinity required")
     def test_cpu_limit_uses_available_cores(self):
@@ -100,31 +111,6 @@ class AgentTests(unittest.TestCase):
                 mock.patch("ycda.os.sched_setaffinity") as set_affinity:
             ycda.apply_limits({**ycda.DEFAULTS, "cpu": 1})
         set_affinity.assert_called_once_with(0, {2})
-
-    def test_prompt_sends_only_instruction_and_selected_model(self):
-        response = io.BytesIO(json.dumps({
-            "choices": [{"message": {"content": "answer"}}],
-            "usage": {"total_tokens": 4},
-        }).encode())
-        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), \
-                mock.patch("ycda.urllib.request.urlopen", return_value=response) as urlopen:
-            result, output, error = self.run_agent("prompt", "hello", "--model", "chosen")
-        self.assertEqual(result, 0)
-        self.assertIn("answer", output)
-        self.assertIn("total_tokens", error)
-        request = urlopen.call_args.args[0]
-        self.assertEqual(request.get_header("Authorization"), "Bearer " + "test-key")
-        self.assertEqual(json.loads(request.data), {
-            "model": "chosen", "messages": [{"role": "user", "content": "hello"}],
-        })
-
-    def test_prompt_handles_malformed_response(self):
-        response = io.BytesIO(b'{"choices": []}')
-        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), \
-                mock.patch("ycda.urllib.request.urlopen", return_value=response):
-            result, _, error = self.run_agent("prompt", "hello")
-        self.assertEqual(result, 1)
-        self.assertIn("invalid response", error)
 
     def test_config_symlink_cannot_escape_project(self):
         with tempfile.TemporaryDirectory() as outside:

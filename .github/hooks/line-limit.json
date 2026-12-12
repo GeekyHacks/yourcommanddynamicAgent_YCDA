@@ -1,0 +1,17 @@
+{
+    "hooks": {
+        "PostToolUse": [
+            {
+                "type": "command",
+                "windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\windows\\check-copilot-line-limit.ps1",
+                "command": "php scripts/check-line-length.php",
+                "cwd": ".",
+                "timeout": 15,
+                "env": {
+                    "LINE_LIMIT": "400",
+                    "LINE_LIMIT_MODE": "block"
+                }
+            }
+        ]
+    }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "ycda-copilot-chat",
+  "displayName": "Your Command Dynamic Agent",
+  "description": "Use the model selected in Copilot Chat with YCDA.",
+  "version": "0.1.0",
+  "publisher": "geekyhacks",
+  "engines": {
+    "vscode": "^1.110.0"
+  },
+  "extensionDependencies": [
+    "GitHub.copilot-chat"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onChatParticipant:ycda.agent"
+  ],
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "ycda.agent",
+        "name": "ycda",
+        "fullName": "Your Command Dynamic Agent",
+        "description": "Ask YCDA using the model selected for this Copilot Chat request.",
+        "isSticky": true,
+        "commands": [
+          {
+            "name": "plan",
+            "description": "Inspect the project and plan without changing files or running commands."
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,44 @@
+name: Documentation Governance
+
+on:
+  push:
+    branches:
+      - Dev
+      - main
+  pull_request:
+    branches:
+      - Dev
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    name: Documentation and traceability
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          coverage: none
+
+      - name: Enforce Dev as the release source for main
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          if [ "${{ github.head_ref }}" != "Dev" ]; then
+            echo "Pull requests into main must originate from Dev."
+            exit 1
+          fi
+
+      - name: Validate changed-code documentation and traceability
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+        run: php scripts/check-documentation.php --changed

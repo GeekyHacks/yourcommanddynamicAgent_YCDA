@@ -1,0 +1,91 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - master
+      - "*.x"
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: FOCWARElaravel_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d FOCWARElaravel_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    strategy:
+      fail-fast: true
+      matrix:
+        php: [8.4]
+
+    name: PHP ${{ matrix.php }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, curl, libxml, mbstring, zip, pcntl
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Copy environment file
+        run: cp .env.example .env
+
+      - name: Generate app key
+        run: php artisan key:generate
+
+      - name: Enforce source file line limit
+        env:
+          LINE_LIMIT: 400
+        run: composer lint:lines
+
+      - name: Wait for Postgres
+        run: |
+          for i in {1..30}; do
+            pg_isready -h 127.0.0.1 -p 55432 -U postgres && exit 0
+            sleep 1
+          done
+          exit 1
+
+      - name: Create isolated test database run ID
+        run: echo "FOCWARE_TEST_DB_RUN_ID=$(openssl rand -hex 8)" >> "$GITHUB_ENV"
+
+      - name: Execute tests
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 55432
+          DB_DATABASE: FOCWARElaravel_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          DB_MAINTENANCE_DATABASE: postgres
+          DB_SSLMODE: disable
+          FOCWARE_TEST_DB_APPROVAL: isolated-instance-create-drop
+          FOCWARE_TEST_DB_ENDPOINT: 127.0.0.1:55432
+          FOCWARE_TEST_DB_PLAINTEXT: loopback-test-instance-approved
+        run: php -d memory_limit=512M artisan test

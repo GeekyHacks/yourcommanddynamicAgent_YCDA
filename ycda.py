@@ -3,25 +3,17 @@
 
 import argparse
 import json
-import math
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 
 
 DEFAULTS = {
     "enabled": True,
     "cpu": None,
     "memory_mb": None,
-    "easy_model": "gpt-4o-mini",
-    "medium_model": "gpt-4o-mini",
-    "hard_model": "gpt-4o",
-    "input_price": None,
-    "output_price": None,
 }
 
 
@@ -40,20 +32,13 @@ def load_config(root):
         saved = json.load(file)
     if not isinstance(saved, dict):
         raise ValueError("Invalid agent settings: expected an object.")
-    config = {**DEFAULTS, **saved}
+    config = {name: saved.get(name, default) for name, default in DEFAULTS.items()}
     if not isinstance(config["enabled"], bool):
         raise ValueError("Invalid agent settings: enabled must be a boolean.")
     for name in ("cpu", "memory_mb"):
         value = config[name]
         if value is not None and (type(value) is not int or value <= 0):
             raise ValueError(f"Invalid agent settings: {name} must be a positive integer or null.")
-    for name in ("easy_model", "medium_model", "hard_model"):
-        if not isinstance(config[name], str) or not config[name].strip():
-            raise ValueError(f"Invalid agent settings: {name} must be a nonempty string.")
-    for name in ("input_price", "output_price"):
-        value = config[name]
-        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
-            raise ValueError(f"Invalid agent settings: {name} must be a nonnegative number or null.")
     return config
 
 
@@ -139,9 +124,9 @@ def analyze(root, output_name):
         "- [User instructions](instructions/README.md)\n", encoding="utf-8")
     sections["instructions"] = (
         "# User instructions\n\n"
-        "Choose a task: inspect a file, replace text, add a test, run a command, or ask a model.\n"
+        "Choose a local task: inspect a file, replace text, add a test, or run a command.\n"
         "Specify the goal, relevant paths, constraints, expected behavior, and acceptance tests. "
-        "Use `ycda.py estimate` before a task; estimates are not guarantees. "
+        "Use `ycda.py estimate` for a rough planning estimate. "
         "Use `python3 ycda.py guide` for an interactive task prompt, or "
         "`python3 ycda.py --help` for all available tools and options.\n"
     )
@@ -152,57 +137,16 @@ def analyze(root, output_name):
     print(f"Analysis written to {output}")
 
 
-def select_model(args, config):
-    return args.model or config[f"{args.difficulty}_model"]
-
-
 def estimate(args, config):
     # These are planning heuristics, not measurements or provider quotes.
     input_tokens = max(1, (len(args.instruction) + 3) // 4)
     output_tokens = {"easy": 500, "medium": 1500, "hard": 4000}[args.difficulty]
     minutes = {"easy": "1–5", "medium": "5–30", "hard": "30–120"}[args.difficulty]
-    print(f"Model: {select_model(args, config)}")
     print(f"Estimated input/output tokens: {input_tokens}/{output_tokens}")
     print(f"Rough task time: {minutes} minutes; actual time varies with the task.")
     print(f"Configured CPU limit: {config['cpu'] or 'unlimited'}; "
           f"memory limit: {str(config['memory_mb']) + ' MB' if config['memory_mb'] else 'unlimited'}")
-    if config["input_price"] is None or config["output_price"] is None:
-        print("Estimated cost/credits: unknown (configure model prices to estimate cost).")
-    else:
-        cost = (input_tokens * config["input_price"] + output_tokens * config["output_price"]) / 1_000_000
-        print(f"Estimated cost: {cost:.6f} (using configured currency per million tokens).")
-    print("Planning estimates only; actual token usage, pricing, credits and resources can differ.")
-
-
-def prompt(args, config):
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        raise ValueError("Set OPENAI_API_KEY to use the prompt tool.")
-    payload = json.dumps({
-        "model": select_model(args, config),
-        "messages": [{"role": "user", "content": args.instruction}],
-    }).encode("utf-8")
-    request = urllib.request.Request(
-        "https://api.openai.com/v1/chat/completions",
-        data=payload,
-        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            result = json.load(response)
-    except urllib.error.HTTPError as exc:
-        raise ValueError(f"Model request failed with HTTP {exc.code}.") from exc
-    except urllib.error.URLError as exc:
-        raise ValueError("Model request failed; check the network connection.") from exc
-    try:
-        content = result["choices"][0]["message"]["content"]
-        if not isinstance(content, str):
-            raise ValueError
-    except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ValueError("Model returned an invalid response.") from exc
-    print(content)
-    if "usage" in result:
-        print(f"Token usage: {json.dumps(result['usage'])}", file=sys.stderr)
+    print("Planning estimates only; these are not provider quotes or guarantees.")
 
 
 def positive_int(value):
@@ -212,22 +156,9 @@ def positive_int(value):
     return number
 
 
-def nonnegative_float(value):
-    number = float(value)
-    if not math.isfinite(number) or number < 0:
-        raise argparse.ArgumentTypeError("must be a finite nonnegative number")
-    return number
-
-
-def nonempty_string(value):
-    if not value.strip():
-        raise argparse.ArgumentTypeError("must not be empty")
-    return value
-
-
 def guide(root):
     print("Describe the goal, paths, constraints, expected behavior, and acceptance tests.")
-    print("Choose a tool: analyze, inspect, replace, add-test, run, estimate, or prompt.")
+    print("Choose a local tool: analyze, inspect, replace, add-test, run, or estimate.")
     print("Enter tool arguments as shown in --help; type 'help' or 'quit'.")
     while True:
         try:
@@ -263,15 +194,11 @@ def parser():
     commands.add_parser("on", help="enable task tools")
     commands.add_parser("off", help="disable task tools")
     commands.add_parser("guide", help="ask for task instructions interactively")
-    settings = commands.add_parser("configure", help="configure limits, models and prices")
+    settings = commands.add_parser("configure", help="configure local resource limits")
     settings.add_argument("--cpu", type=positive_int, help="maximum number of CPU cores")
     settings.add_argument("--memory-mb", type=positive_int, help="address-space limit in MB")
     settings.add_argument("--unlimited-cpu", action="store_true")
     settings.add_argument("--unlimited-memory", action="store_true")
-    for difficulty in ("easy", "medium", "hard"):
-        settings.add_argument(f"--{difficulty}-model", type=nonempty_string)
-    settings.add_argument("--input-price", type=nonnegative_float, help="cost per million input tokens")
-    settings.add_argument("--output-price", type=nonnegative_float, help="cost per million output tokens")
     analysis = commands.add_parser("analyze", help="write project analysis documentation")
     analysis.add_argument("--output", default="ycda-analysis")
     inspect = commands.add_parser("inspect", help="read a UTF-8 project file")
@@ -285,11 +212,9 @@ def parser():
     test.add_argument("--content", required=True)
     run = commands.add_parser("run", help="run an explicitly supplied command")
     run.add_argument("command", nargs=argparse.REMAINDER)
-    for name in ("estimate", "prompt"):
-        item = commands.add_parser(name, help="estimate a task" if name == "estimate" else "send an instruction to OpenAI")
-        item.add_argument("instruction")
-        item.add_argument("--difficulty", choices=("easy", "medium", "hard"), default="medium")
-        item.add_argument("--model", type=nonempty_string, help="override the configured model")
+    estimate = commands.add_parser("estimate", help="estimate a task")
+    estimate.add_argument("instruction")
+    estimate.add_argument("--difficulty", choices=("easy", "medium", "hard"), default="medium")
     return cli
 
 
@@ -309,8 +234,7 @@ def main(argv=None):
         elif args.action == "configure":
             if (args.cpu and args.unlimited_cpu) or (args.memory_mb and args.unlimited_memory):
                 raise ValueError("A limit and its unlimited option cannot be set together.")
-            for name in ("cpu", "memory_mb", "easy_model", "medium_model", "hard_model",
-                         "input_price", "output_price"):
+            for name in ("cpu", "memory_mb"):
                 value = getattr(args, name)
                 if value is not None:
                     config[name] = value
@@ -351,8 +275,6 @@ def main(argv=None):
                 return subprocess.run(command, cwd=root, check=False).returncode
             elif args.action == "estimate":
                 estimate(args, config)
-            elif args.action == "prompt":
-                prompt(args, config)
     except (ValueError, OSError, UnicodeError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
