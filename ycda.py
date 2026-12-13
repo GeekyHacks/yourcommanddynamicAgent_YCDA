@@ -5,7 +5,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -83,10 +85,10 @@ def inventory(root, output):
     return sorted(files)
 
 
-def analyze(root, output_name):
+def write_inventory_report(root, output_name):
     output = project_path(root, output_name)
     if output.exists():
-        raise ValueError("Analysis output already exists; choose a new directory.")
+        raise ValueError("Inventory output already exists; choose a new directory.")
     files = inventory(root, output)
     names = {Path(name).name.lower() for name in files}
     manifests = sorted(names & {"package.json", "pyproject.toml", "requirements.txt",
@@ -134,7 +136,91 @@ def analyze(root, output_name):
         directory = output / name
         directory.mkdir()
         (directory / "README.md").write_text(text, encoding="utf-8")
-    print(f"Analysis written to {output}")
+    print(f"Inventory written to {output}")
+
+def vscode_cli_command():
+    command = shutil.which("code")
+    if not command:
+        raise ValueError("VS Code CLI 'code' was not found on PATH.")
+    if os.name != "nt" or Path(command).suffix.lower() not in {".cmd", ".bat"}:
+        return [command]
+    wrapper = Path(command)
+    try:
+        text = wrapper.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError("Could not read the VS Code CLI launcher.") from exc
+    match = re.search(
+        r'"%~dp0(?P<exe>[^"]+\.exe)"\s+"%~dp0(?P<cli>[^"]*cli\.js)"',
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        raise ValueError("Could not resolve the VS Code CLI launcher safely.")
+    executable = (wrapper.parent / match.group("exe")).resolve()
+    cli_script = (wrapper.parent / match.group("cli")).resolve()
+    if not executable.is_file() or not cli_script.is_file():
+        raise ValueError("The VS Code CLI launcher points to missing application files.")
+    return [str(executable), str(cli_script)]
+
+
+def vscode_cli_environment(command):
+    env = os.environ.copy()
+    if os.name == "nt" and len(command) == 2 and command[0].lower().endswith(".exe"):
+        env.pop("VSCODE_DEV", None)
+        env["ELECTRON_RUN_AS_NODE"] = "1"
+    return env
+
+
+def launch_vscode_analysis(root):
+    command = vscode_cli_command()
+    env = vscode_cli_environment(command)
+    installed = subprocess.run(
+        [*command, "--list-extensions"],
+        cwd=root,
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if installed.returncode:
+        raise ValueError("Could not verify installed VS Code extensions. No chat request sent.")
+    extension_id = "geekyhacks.ycda-copilot-chat"
+    if extension_id not in {line.strip().lower() for line in installed.stdout.splitlines()}:
+        raise ValueError(
+            f"YCDA extension '{extension_id}' is not installed in the VS Code CLI profile. "
+            "Install YCDA in that profile and the receiving window's profile, or use "
+            "@ycda /analyze manually in its Extension Development Host. No chat request sent."
+        )
+    print(
+        "Rough analysis estimate: 2-10 minutes after approval. "
+        "YCDA extension 0.1.9+ stops incomplete analysis after 10 minutes, "
+        "with a 90-second deadline per model attempt.",
+        flush=True,
+    )
+    opened = subprocess.run(
+        [*command, "--reuse-window", str(root)],
+        cwd=root,
+        check=False,
+        env=env,
+    )
+    if opened.returncode:
+        print("VS Code could not open the requested project.", file=sys.stderr)
+        return opened.returncode
+    chat = subprocess.run(
+        [*command, "chat", "--reuse-window", "--mode", "agent", "@ycda /analyze"],
+        cwd=root,
+        check=False,
+        env=env,
+    )
+    if chat.returncode:
+        print(
+            "VS Code Chat did not complete successfully. Ensure YCDA and Copilot Chat are available.",
+            file=sys.stderr,
+        )
+        return chat.returncode
+    print(f"Submitted VS Code Chat request for {root}. Confirm @ycda /analyze and follow its progress in Chat.")
+    print("CLI success does not confirm participant routing or report completion.")
+    return 0
 
 
 def estimate(args, config):
@@ -158,7 +244,7 @@ def positive_int(value):
 
 def guide(root):
     print("Describe the goal, paths, constraints, expected behavior, and acceptance tests.")
-    print("Choose a local tool: analyze, inspect, replace, add-test, run, or estimate.")
+    print("Choose a tool: analyze, inventory, inspect, replace, add-test, run, or estimate.")
     print("Enter tool arguments as shown in --help; type 'help' or 'quit'.")
     while True:
         try:
@@ -199,8 +285,9 @@ def parser():
     settings.add_argument("--memory-mb", type=positive_int, help="address-space limit in MB")
     settings.add_argument("--unlimited-cpu", action="store_true")
     settings.add_argument("--unlimited-memory", action="store_true")
-    analysis = commands.add_parser("analyze", help="write project analysis documentation")
-    analysis.add_argument("--output", default="ycda-analysis")
+    commands.add_parser("analyze", help="analyze the project using VS Code Copilot Chat")
+    inventory_command = commands.add_parser("inventory", help="write a filename-based project inventory")
+    inventory_command.add_argument("--output", default="ycda-analysis")
     inspect = commands.add_parser("inspect", help="read a UTF-8 project file")
     inspect.add_argument("path")
     replace = commands.add_parser("replace", help="replace one exact occurrence in a project file")
@@ -247,11 +334,14 @@ def main(argv=None):
         else:
             if not config["enabled"]:
                 raise ValueError("Agent is off; use 'on' to enable task tools.")
-            apply_limits(config)
+            if args.action != "analyze":
+                apply_limits(config)
             if args.action == "guide":
                 guide(root)
             elif args.action == "analyze":
-                analyze(root, args.output)
+                return launch_vscode_analysis(root)
+            elif args.action == "inventory":
+                write_inventory_report(root, args.output)
             elif args.action == "inspect":
                 print(project_path(root, args.path).read_text(encoding="utf-8"), end="")
             elif args.action == "replace":

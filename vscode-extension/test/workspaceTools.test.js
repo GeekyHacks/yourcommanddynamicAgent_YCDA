@@ -108,6 +108,20 @@ test("creates a new file automatically without prompting", async () => {
     assert.equal(calls.some(([kind]) => kind === "confirm"), false);
 });
 
+test("creates missing parent directories for a new file", async () => {
+    const { calls, files, folder, tools, root } = fixture({});
+    const result = await tools.execute({
+        action: "create_file",
+        path: "docs/new/report.md",
+        content: "# Summary",
+    }, folder);
+
+    assert.equal(result.ok, true);
+    assert.ok(calls.some(([kind, target]) =>
+        kind === "createDirectory" && target === path.join(root, "docs")));
+    assert.equal(files.get(path.join(root, "docs", "new", "report.md")), "# Summary");
+});
+
 test("does not overwrite an existing target as a new file", async () => {
     const { files, folder, tools, root } = fixture({ "src/app.py": "existing" });
 

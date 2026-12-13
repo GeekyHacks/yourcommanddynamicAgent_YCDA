@@ -5,15 +5,34 @@ const MAX_COMMAND_ARGS = 32;
 const MAX_COMMAND_OUTPUT = 16 * 1024;
 const COMMAND_TIMEOUT_MS = 120000;
 const SHELL_EXECUTABLES = new Set([
-    "bash", "bash.exe", "sh", "sh.exe", "zsh", "zsh.exe", "fish", "fish.exe",
-    "cmd", "cmd.exe", "command.com", "powershell", "powershell.exe",
-    "pwsh", "pwsh.exe", "wsl", "wsl.exe", "wscript", "wscript.exe",
-    "cscript", "cscript.exe",
+    "bash",
+    "bash.exe",
+    "sh",
+    "sh.exe",
+    "zsh",
+    "zsh.exe",
+    "fish",
+    "fish.exe",
+    "cmd",
+    "cmd.exe",
+    "command.com",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+    "pwsh.exe",
+    "wsl",
+    "wsl.exe",
+    "wscript",
+    "wscript.exe",
+    "cscript",
+    "cscript.exe",
 ]);
 
 function escapeForDisplay(value) {
-    return value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, (character) =>
-        `\\u${character.codePointAt(0).toString(16).padStart(4, "0")}`);
+    return value.replace(
+        /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,
+        (character) => `\\u${character.codePointAt(0).toString(16).padStart(4, "0")}`,
+    );
 }
 
 function executeCommand(spawnProcess, command, cwd) {
@@ -64,20 +83,23 @@ function executeCommand(spawnProcess, command, cwd) {
             }
             settled = true;
             clearTimeout(timer);
-            const output = Buffer.concat(chunks).toString("utf8") +
-                (truncated ? "\n[output truncated]" : "");
+            const output = Buffer.concat(chunks).toString("utf8") + (truncated ? "\n[output truncated]" : "");
             resolve({ exitCode: code, timedOut, output });
         });
     });
 }
 
 function createCommandTool(vscode, spawnProcess = spawn) {
-    return async function runCommand(action, folder) {
+    return async function runCommand(action, folder, preauthorized = false, stillAuthorized = () => true) {
         const command = action.command;
-        if (!Array.isArray(command) || command.length === 0 || command.length > MAX_COMMAND_ARGS ||
-                command.some((part) => typeof part !== "string" ||
-                    part.includes("\0") || part.length > 2048) ||
-                !command[0].trim() || JSON.stringify(command).length > 4096) {
+        if (
+            !Array.isArray(command) ||
+            command.length === 0 ||
+            command.length > MAX_COMMAND_ARGS ||
+            command.some((part) => typeof part !== "string" || part.includes("\0") || part.length > 2048) ||
+            !command[0].trim() ||
+            JSON.stringify(command).length > 4096
+        ) {
             return { ok: false, message: "A command must be a non-empty executable and argument list." };
         }
         const executable = path.basename(command[0]).toLowerCase();
@@ -87,18 +109,25 @@ function createCommandTool(vscode, spawnProcess = spawn) {
         if (folder.uri.scheme !== "file") {
             return { ok: false, message: "Commands require a local file-backed workspace." };
         }
-        const displayedCommand = JSON.stringify(command.map(escapeForDisplay));
-        const approval = await vscode.window.showWarningMessage(
-            "Run this exact command in the workspace?",
-            {
-                modal: true,
-                detail: `Executable and arguments:\n${displayedCommand}\nWorking directory: ${escapeForDisplay(folder.uri.fsPath)}\nShell: disabled.`,
-            },
-            "Run command",
-            "Cancel",
-        );
-        if (approval !== "Run command") {
-            return { ok: false, message: "The command was not run." };
+        if (!preauthorized) {
+            const displayedCommand = JSON.stringify(command.map(escapeForDisplay));
+            const approval = await vscode.window.showWarningMessage(
+                "Run this exact command in the workspace?",
+                {
+                    modal: true,
+                    detail: `Executable and arguments:\n${displayedCommand}\nWorking directory: ${escapeForDisplay(folder.uri.fsPath)}\nShell: disabled.`,
+                },
+                "Run command",
+                "Cancel",
+            );
+            if (approval !== "Run command") {
+                return { ok: false, message: "The command was not run." };
+            }
+        } else if (!stillAuthorized()) {
+            return {
+                ok: false,
+                message: "The request was cancelled or authorization ended; the command was not run.",
+            };
         }
         const result = await executeCommand(spawnProcess, command, folder.uri.fsPath);
         if (result.error) {
@@ -106,7 +135,10 @@ function createCommandTool(vscode, spawnProcess = spawn) {
         }
         let output = "";
         let outputShared = false;
-        if (result.output) {
+        if (preauthorized && result.output && stillAuthorized()) {
+            output = result.output;
+            outputShared = true;
+        } else if (!preauthorized && result.output) {
             const share = await vscode.window.showWarningMessage(
                 "Share this command output with the selected model?",
                 { modal: true, detail: escapeForDisplay(result.output) },

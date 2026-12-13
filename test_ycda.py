@@ -23,17 +23,117 @@ class AgentTests(unittest.TestCase):
             result = ycda.main(["--project", str(self.root), *args])
         return result, output.getvalue(), error.getvalue()
 
-    def test_analysis_creates_linked_factor_reports_without_overwriting(self):
+    def test_inventory_creates_linked_factor_reports_without_overwriting(self):
         (self.root / "README.md").write_text("Example", encoding="utf-8")
         (self.root / "test_app.py").write_text("", encoding="utf-8")
-        self.assertEqual(self.run_agent("analyze")[0], 0)
+        self.assertEqual(self.run_agent("inventory")[0], 0)
         output = self.root / "ycda-analysis"
         index = (output / "README.md").read_text(encoding="utf-8")
         for section in ("technical", "behavioral", "business", "instructions"):
             self.assertIn(f"{section}/README.md", index)
             self.assertTrue((output / section / "README.md").is_file())
         self.assertIn("test_app.py", (output / "behavioral/README.md").read_text())
-        self.assertEqual(self.run_agent("analyze")[0], 1)
+        self.assertEqual(self.run_agent("inventory", "--output", "custom-analysis")[0], 0)
+        self.assertTrue((self.root / "custom-analysis/README.md").is_file())
+        self.assertEqual(self.run_agent("inventory")[0], 1)
+
+    def test_analyze_opens_the_project_and_invokes_ycda_chat(self):
+        success = ycda.subprocess.CompletedProcess(args=[], returncode=0)
+        installed = ycda.subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="geekyhacks.ycda-copilot-chat\n",
+        )
+
+        def run_vscode(command, **kwargs):
+            if "--list-extensions" in command:
+                return installed
+            self.assertRegex(sys.stdout.getvalue(), r"Rough analysis estimate: \d+-\d+ minutes after approval")
+            return success
+
+        with mock.patch("ycda.vscode_cli_command", return_value=["Code.exe", "cli.js"]), \
+                mock.patch("ycda.subprocess.run", side_effect=run_vscode) as run:
+            result, output, _ = self.run_agent("analyze")
+
+        self.assertEqual(result, 0)
+        self.assertIn("VS Code Chat", output)
+        self.assertEqual(run.call_args_list[0].args[0], [
+            "Code.exe", "cli.js", "--list-extensions",
+        ])
+        self.assertEqual(run.call_args_list[1].args[0], [
+            "Code.exe", "cli.js", "--reuse-window", str(self.root),
+        ])
+        self.assertEqual(run.call_args_list[2].args[0], [
+            "Code.exe", "cli.js", "chat", "--reuse-window", "--mode", "agent",
+            "@ycda /analyze",
+        ])
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["cwd"], self.root)
+            self.assertFalse(call.kwargs.get("shell", False))
+
+    def test_analyze_does_not_send_chat_when_ycda_is_not_installed(self):
+        installed = ycda.subprocess.CompletedProcess(
+            args=[], returncode=0,
+            stdout="ms-vscode.vscode-chat-customizations-evaluations\n",
+        )
+        with mock.patch("ycda.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda.subprocess.run", return_value=installed) as run:
+            result, output, error = self.run_agent("analyze")
+
+        self.assertEqual(result, 1)
+        self.assertIn("geekyhacks.ycda-copilot-chat", error)
+        self.assertIn("No chat request sent", error)
+        self.assertNotIn("Started", output)
+        self.assertNotIn("analysis estimate", output)
+        self.assertEqual(run.call_count, 1)
+
+    def test_analyze_does_not_send_chat_when_extension_check_fails(self):
+        failed = ycda.subprocess.CompletedProcess(args=[], returncode=1, stdout="")
+        with mock.patch("ycda.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda.subprocess.run", return_value=failed) as run:
+            result, _, error = self.run_agent("analyze")
+
+        self.assertEqual(result, 1)
+        self.assertIn("verify installed VS Code extensions", error)
+        self.assertEqual(run.call_count, 1)
+
+    def test_analyze_reports_when_vscode_cli_is_unavailable(self):
+        with mock.patch("ycda.vscode_cli_command", side_effect=ValueError("VS Code CLI not found.")):
+            result, _, error = self.run_agent("analyze")
+
+        self.assertEqual(result, 1)
+        self.assertIn("VS Code CLI not found", error)
+
+    def test_analyze_does_not_apply_local_limits_to_vscode(self):
+        success = ycda.subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="geekyhacks.ycda-copilot-chat\n",
+        )
+        with mock.patch("ycda.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda.subprocess.run", return_value=success), \
+                mock.patch("ycda.apply_limits") as apply_limits:
+            result, _, _ = self.run_agent("analyze")
+
+        self.assertEqual(result, 0)
+        apply_limits.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows VS Code command shim required")
+    def test_windows_vscode_shim_resolves_to_cli_js_without_shell(self):
+        wrapper_dir = self.root / "install" / "bin"
+        wrapper_dir.mkdir(parents=True)
+        wrapper = wrapper_dir / "code.cmd"
+        wrapper.write_text(
+            '"%~dp0..\\Code.exe" "%~dp0..\\build\\resources\\app\\out\\cli.js" %*\n',
+            encoding="utf-8",
+        )
+        executable = self.root / "install" / "Code.exe"
+        cli = self.root / "install" / "build" / "resources" / "app" / "out" / "cli.js"
+        executable.touch()
+        cli.parent.mkdir(parents=True)
+        cli.touch()
+
+        with mock.patch("ycda.shutil.which", return_value=str(wrapper)):
+            command = ycda.vscode_cli_command()
+
+        self.assertEqual(command, [str(executable), str(cli)])
+        self.assertEqual(ycda.vscode_cli_environment(command)["ELECTRON_RUN_AS_NODE"], "1")
 
     def test_off_blocks_tools_but_allows_configuration_and_on(self):
         self.assertEqual(self.run_agent("off")[0], 0)

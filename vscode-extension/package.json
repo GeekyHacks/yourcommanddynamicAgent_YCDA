@@ -2,7 +2,7 @@
   "name": "ycda-copilot-chat",
   "displayName": "Your Command Dynamic Agent",
   "description": "Use the model selected in Copilot Chat with YCDA.",
-  "version": "0.1.0",
+  "version": "0.1.10",
   "publisher": "geekyhacks",
   "engines": {
     "vscode": "^1.110.0"
@@ -26,6 +26,10 @@
           {
             "name": "plan",
             "description": "Inspect the project and plan without changing files or running commands."
+          },
+          {
+            "name": "analyze",
+            "description": "Read project evidence and create a linked purpose, stack, and workflow report."
           }
         ]
       }

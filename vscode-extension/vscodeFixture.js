@@ -39,6 +39,10 @@ function fixture(initialFiles = {}, confirmations = [], options = {}) {
             }
             return Buffer.from(files.get(target.fsPath), "utf8");
         },
+        async createDirectory(target) {
+            calls.push(["createDirectory", target.fsPath]);
+            files.set(target.fsPath + path.sep + ".directory-marker", "");
+        },
     };
     class WorkspaceEdit {
         constructor() {
@@ -123,6 +127,7 @@ function fixture(initialFiles = {}, confirmations = [], options = {}) {
                 return true;
             },
             async findFiles() {
+                calls.push(["findFiles"]);
                 return [...files.keys()].map(uri);
             },
         },
@@ -136,7 +141,7 @@ function fixture(initialFiles = {}, confirmations = [], options = {}) {
     const tools = createWorkspaceTools(vscode, {
         spawnProcess: options.spawnProcess,
     });
-    return { calls, documents, files, folder, tools, root };
+    return { calls, documents, files, folder, tools, root, vscode };
 }
 
 module.exports = { fixture };
