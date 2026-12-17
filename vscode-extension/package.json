@@ -15,6 +15,16 @@
     "onChatParticipant:ycda.agent"
   ],
   "contributes": {
+    "commands": [
+      {
+        "command": "ycda.runChatPilot",
+        "title": "YCDA: Run No-Database Chat Pilot"
+      },
+      {
+        "command": "ycda.reconcileFailedPilotCleanup",
+        "title": "YCDA: Reconcile Failed Pilot Cleanup"
+      }
+    ],
     "chatParticipants": [
       {
         "id": "ycda.agent",
@@ -37,5 +47,9 @@
   },
   "scripts": {
     "test": "node --test"
+  },
+  "dependencies": {
+    "@microsoft/agent-host-protocol": "1.1.0",
+    "ws": "8.23.2"
   }
 }

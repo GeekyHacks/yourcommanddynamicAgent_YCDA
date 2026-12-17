@@ -381,8 +381,24 @@ test('does not substitute a different model when request has no selected model',
 test('activates the chat participant declared in the extension manifest', () => {
   const subscriptions = [];
   const participant = { dispose() {} };
+  const commands = [];
+  const channels = [];
   let registeredId;
   const vscode = {
+    window: {
+      createOutputChannel(name) {
+        const channel = { name, dispose() {} };
+        channels.push(channel);
+        return channel;
+      },
+    },
+    commands: {
+      registerCommand(id) {
+        const command = { id, dispose() {} };
+        commands.push(command);
+        return command;
+      },
+    },
     chat: {
       createChatParticipant(id) {
         registeredId = id;
@@ -399,5 +415,13 @@ test('activates the chat participant declared in the extension manifest', () => 
     manifest.contributes.chatParticipants[0].commands.map(({ name }) => name).sort(),
     ['analyze', 'plan'],
   );
-  assert.deepEqual(subscriptions, [participant]);
+  assert.deepEqual(
+    manifest.contributes.commands.map(({ command: id }) => id).sort(),
+    ['ycda.reconcileFailedPilotCleanup', 'ycda.runChatPilot'],
+  );
+  assert.deepEqual(
+    commands.map(({ id }) => id),
+    ['ycda.runChatPilot', 'ycda.reconcileFailedPilotCleanup'],
+  );
+  assert.deepEqual(subscriptions, [channels[0], participant, channels[1], ...commands]);
 });

@@ -1,6 +1,6 @@
 # Your Command Dynamic Agent
 
-YCDA combines a user-directed Python CLI for local project tools with a VS Code Copilot Chat participant that uses the model selected in the chat model picker. The CLI requires Python 3.9+; the extension requires VS Code 1.110+, GitHub Copilot Chat, and an available chat model. The extension has no additional npm runtime packages.
+YCDA combines a user-directed Python CLI for local project tools with a VS Code Copilot Chat participant that uses the model selected in the chat model picker. The CLI requires Python 3.9+; the extension requires VS Code 1.110+, GitHub Copilot Chat, and an available chat model. Its experimental no-database chat pilot additionally uses the pinned Agent Host Protocol client and `ws` runtime packages.
 
 ## Get started
 
@@ -38,9 +38,11 @@ python3 ycda.py --project /path/to/project estimate 'Add tests for login' --diff
 
 ## VS Code Copilot Chat
 
-The `vscode-extension` folder contains the `@ycda` chat participant. Install and sign in to GitHub Copilot Chat, open that folder in VS Code, and press **F5** to launch an Extension Development Host. In its Copilot Chat view, select an available model from the model picker and ask YCDA a question, for example `@ycda Help me understand this project`.
+The `vscode-extension` folder contains the `@ycda` chat participant. Install and sign in to GitHub Copilot Chat, run `npm.cmd ci --ignore-scripts` from that folder, open it in VS Code, and press **F5** to launch an Extension Development Host. In its Copilot Chat view, select an available model from the model picker and ask YCDA a question, for example `@ycda Help me understand this project`.
 
 Without an installed copy of YCDA, open the target project in the Extension Development Host and invoke `@ycda /analyze` manually there. The terminal launcher requires an installed copy; it does not install or load the development extension automatically.
+
+The experimental Command Palette entry **YCDA: Run No-Database Chat Pilot** is pinned to local Windows VS Code 1.146.0 and AHP 1.1.0. It is not `YCDA: Run Phase [id]`. Extension-created visible-chat verification is currently blocked; no coordinator or FOCWARE harness is connected. See the [pilot checkpoint](./docs/agent-execution-guide.md#extension-command-checkpoint) before running it.
 
 YCDA uses the model supplied for that chat request by VS Code and sends it the current prompt and prior `@ycda` conversation turns. It does not require an OpenAI API key or choose a separate provider.
 

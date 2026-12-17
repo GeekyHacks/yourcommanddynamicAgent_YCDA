@@ -29,11 +29,36 @@ From the repository root, package and install the extension in the current `code
 
 ```powershell
 Push-Location .\vscode-extension
-npx.cmd --yes @vscode/vsce package --no-dependencies --allow-missing-repository --out .\ycda-copilot-chat-0.1.10.vsix
+npm.cmd ci --ignore-scripts
+npx.cmd --yes @vscode/vsce package --allow-missing-repository --out .\ycda-copilot-chat-0.1.10.vsix
 code --install-extension .\ycda-copilot-chat-0.1.10.vsix
 Pop-Location
 ```
 
 The first packaging run may download `@vscode/vsce` with npm. Sign in to GitHub Copilot Chat and reload VS Code if prompted.
 
-For development, open this folder in VS Code and press **F5** to launch an Extension Development Host.
+For development, restore the locked dependencies with `npm.cmd ci --ignore-scripts`, open this folder in VS Code, and press **F5** to launch an Extension Development Host. Run the Node-only regression suite with `npm.cmd test`. Packaging must include runtime dependencies; do not use `--no-dependencies`.
+
+## Experimental no-database pilot
+
+**YCDA: Run No-Database Chat Pilot** (`ycda.runChatPilot`) is a Command Palette prototype, not a phase runner. It requires trusted local Windows VS Code **1.146.0**, exactly one live editor-owned AHP **1.1.0** host, and the exact `gpt-6-luna` model. It never substitutes another model.
+
+**YCDA: Reconcile Failed Pilot Cleanup** (`ycda.reconcileFailedPilotCleanup`) is a separate cleanup-only recovery for a saved `cleanup-failed` run. After its own modal approval, it checks only that run's exact Agent Host session and extension-owned workspace, verifies session absence and connection shutdown, and removes only unchanged owned files. On success, it archives the original failure evidence and marks the run blocked; it never creates another chat. If verification or state persistence fails, inspect the saved state, output, and owned path before further recovery because resource cleanup and record updates may not be atomic.
+
+The approval dialog also offers **Probe Agent Host pipe only**. This opens and closes the discovered local named pipe from the Extension Host, without sending credentials or creating a chat, workspace, or AHP client. The metadata-only result is written to the **YCDA Chat Pilot** Output channel.
+
+The modal approval covers one fixed arithmetic prompt, a temporary extension-owned Agent Plugins package, and removal of its unchanged manifest and agent files. The session publishes that plugin through the AHP active-client customization field. It uses manual permissions with explicit denials for shell, read, edit, and web-fetch access, plus a nonempty tool allowlist. The advertised echo tool is a tripwire: any attempted tool call blocks the pilot; no handler executes it. Provider consent remains independent. These controls are not an OS sandbox.
+
+Inspect **YCDA Chat Pilot** in Output. Evidence is saved under the extension global-state key `ycda.chatPilot`; reconciled failures are archived under `ycda.chatPilot.history`. Records include the stage and owned IDs; chat ID, actual-model evidence, terminal event, and cleanup flags are present when available. Credentials, raw provider errors, and response text are excluded. Known runtime error codes are retained for diagnosis. A saved `running` or unresolved `cleanup-failed` record blocks replay; do not clear it without resolving the owned run and resources. This pilot has no multi-window coordinator lock.
+
+For failures at `validating-agent`, new records can include the fixed `validationStep` values `agent-customization`, `chat-identity`, `chat-subscription`, `chat-freshness`, or `title-dispatch`. Known validation rejections also include the fixed `validationReason` values `active-hook`, `agent-not-found`, `agent-model-mismatch`, `agent-tools-mismatch`, `invalid-chat-identity`, or `chat-not-fresh`. Unexpected errors omit the reason; cancellation or failure while entering the stage can also omit the step. These diagnostics never include host customization values or raw errors and cannot classify older records retroactively.
+
+Duplicate invocations report the active stage, including pending approval. Result notifications no longer hold the command lock until dismissed; actual approval, execution, cleanup, and chat opening still hold it. Saved unresolved records are never cleared by this change. The pipe WebSocket now declares `socketPath` through `ws+unix`, preserving local IPC routing through VS Code's HTTP proxy patch rather than connecting to localhost.
+
+The host may create the default chat with its backing deferred until the first message. A read-only root-catalog check found that the `copilotcli` provider advertised the required model but no server-provided customization containers, so a temporary `.github/agents` file was not discoverable by this session. The pilot now packages its agent using the Agent Plugins 1.0 layout under `com.github.copilot/agents` and publishes the plugin in `createSession.activeClient.customizations`. It waits for the default chat and matching session-agent customization before sending, then validates the exact model and restrictions. After `createSession` returns, default-chat readiness and matching customization each have a separate 120-second wait; the AHP client request timeout is 15 seconds. Bounded `root/progress` counters are correlated to the per-run token without retaining progress text. This publication fix is not live-verified.
+
+If cleanup is unresolved, use the cleanup-only command to verify the exact owned session is absent from the complete host catalog or dispose it with a matching `root/sessionRemoved` event, shut down its inspection connection, and remove only the unchanged owned workspace. Failed session or connection verification prevents workspace cleanup. Workspace cleanup preflights and removes only the unchanged owned plugin manifest and agent file (and supports cleanup of earlier agent-only workspaces); unexpected files are preserved and prevent success. State/history persistence follows resource cleanup, so a persistence failure can leave records inconsistent even if resource cleanup succeeded. Inspect saved state and output before any further recovery attempt.
+
+`awaiting-visibility` means protocol evidence passed, not that native visibility was proven. Inspect the actual fresh entry in VS Code's Agents window before proceeding. Cancellation, model mismatch, tool calls, missing evidence, or cleanup failure cannot pass.
+
+**Current checkpoint:** the separately approved run `40eaa7cb-009b-407a-bf3e-58715efa381b` finished blocked at `validating-agent` with `validationStep=agent-customization` and `validationReason=agent-not-found`; no chat, actual-model evidence, terminal turn event, or native-chat visibility was verified. Cleanup recovery reported `sessionAbsent=true`, `connection=true`, and `workspace=true`; the exact owned path was independently confirmed absent. A read-only root-catalog check showed `copilotcli` with the required model but no customizations. The implementation now publishes an ephemeral Agent Plugins 1.0 package through `createSession.activeClient.customizations`. `npm.cmd test` passed all 120 extension Node tests; no coordinator or database tests ran. The fix is not live-verified, and this approved pilot is consumed; any new pilot requires fresh approval. Do not build the coordinator or run FOCWARE/database work without separate required approval. See the [execution guide](../docs/agent-execution-guide.md#extension-command-checkpoint).

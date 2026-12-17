@@ -11,6 +11,8 @@ function activate(context, vscode) {
         createAgentHandler(api, () => createWorkspaceTools(api), { outputChannel }),
     );
     context.subscriptions.push(participant);
+    const { registerPilotCommand } = require("./pilotCommand");
+    registerPilotCommand(context, api);
 }
 
 module.exports = { activate };
