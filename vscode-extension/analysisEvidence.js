@@ -33,7 +33,7 @@ function categoryForPath(filePath) {
 
 function categoryForPattern(pattern) {
     const normalized = pattern.toLowerCase().replace(/\\/g, "/");
-    if (/composer\.json|package\.json|pyproject\.toml|requirements\.txt|cargo\.toml|go\.mod|pom\.xml|gemfile/.test(normalized)) {
+    if ([...ROOT_MANIFESTS].some((name) => normalized.includes(name))) {
         return "manifest";
     }
     if (/architecture|adr|design/.test(normalized)) {
@@ -65,14 +65,13 @@ function validateAnalysisEvidence(evidence, content) {
     }
     for (const category of ["architecture", "workflow", "code"]) {
         if (!evidence.searches.has(category)) {
-            return `List project ${category === "manifest" ? "root dependency manifest" : category} files before creating the report.`;
+            return `List project ${category} files before creating the report.`;
         }
         const candidates = [...evidence.listed].filter((filePath) =>
             categoryForPath(filePath) === category);
-        const unread = candidates.length && !candidates.some((filePath) => evidence.reads.has(filePath))
-            ? candidates
-            : [];
-        if (unread.length) {
+        // A repository may legitimately have no source for a category. Only demand a
+        // read when the search actually listed candidates for it.
+        if (candidates.length && !candidates.some((filePath) => evidence.reads.has(filePath))) {
             return `Read at least one listed ${category} source before creating the report.`;
         }
     }

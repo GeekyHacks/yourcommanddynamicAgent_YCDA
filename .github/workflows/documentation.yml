@@ -3,11 +3,11 @@ name: Documentation Governance
 on:
   push:
     branches:
-      - Dev
+      - dev
       - main
   pull_request:
     branches:
-      - Dev
+      - dev
       - main
 
 permissions:
@@ -24,21 +24,21 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          coverage: none
-
-      - name: Enforce Dev as the release source for main
+      - name: Enforce dev as the release source for main
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: |
-          if [ "${{ github.head_ref }}" != "Dev" ]; then
-            echo "Pull requests into main must originate from Dev."
+          if [ "${GITHUB_HEAD_REF}" != "dev" ]; then
+            echo "Pull requests into main must originate from dev."
             exit 1
           fi
 
-      - name: Validate changed-code documentation and traceability
-        env:
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-        run: php scripts/check-documentation.php --changed
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Documentation files must exist and links must resolve
+        run: node scripts/check-docs.js
+
+      - name: Run Python tests
+        run: python3 -m unittest test_ycda

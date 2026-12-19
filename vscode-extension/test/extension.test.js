@@ -356,7 +356,10 @@ test('sends conversation history through the model selected for this request', a
   assert.equal(received[0].messages[2].role, 'user');
   assert.match(received[0].messages[2].content, /User task:\nCurrent question/);
   assert.deepEqual(received[0].options, {});
-  assert.equal(received[0].token, token);
+  // The model receives a deadline-scoped token that still forwards parent cancellation.
+  assert.notEqual(received[0].token, token);
+  assert.equal(received[0].token.isCancellationRequested, false);
+  assert.equal(typeof received[0].token.onCancellationRequested, 'function');
   assert.deepEqual(markdown, ['YCDA response']);
 });
 
@@ -377,17 +380,25 @@ test('does not substitute a different model when request has no selected model',
 
   assert.match(markdown.join(''), /select a model/i);
 });
-
-test('activates the chat participant declared in the extension manifest', () => {
+function activationFixture(version) {
   const subscriptions = [];
   const participant = { dispose() {} };
   const commands = [];
   const channels = [];
   let registeredId;
   const vscode = {
+    version,
+    env: {},
     window: {
       createOutputChannel(name) {
-        const channel = { name, dispose() {} };
+        const channel = {
+          name,
+          lines: [],
+          appendLine(line) {
+            this.lines.push(line);
+          },
+          dispose() {},
+        };
         channels.push(channel);
         return channel;
       },
@@ -406,22 +417,87 @@ test('activates the chat participant declared in the extension manifest', () => 
       },
     },
   };
+  return {
+    subscriptions,
+    vscode,
+    participant,
+    commands,
+    channels,
+    get registeredId() {
+      return registeredId;
+    },
+  };
+}
+
+test('activates the chat participant declared in the extension manifest', () => {
+  const fixture = activationFixture('1.146.0');
+  const { subscriptions, vscode, participant, channels } = fixture;
 
   activate({ subscriptions }, vscode);
 
-  assert.equal(registeredId, manifest.contributes.chatParticipants[0].id);
+  assert.equal(fixture.registeredId, manifest.contributes.chatParticipants[0].id);
   assert.ok(manifest.extensionDependencies.includes('GitHub.copilot-chat'));
   assert.deepEqual(
     manifest.contributes.chatParticipants[0].commands.map(({ name }) => name).sort(),
-    ['analyze', 'plan'],
+    ['analyze', 'plan', 'run-job'],
   );
+  assert.deepEqual(manifest.contributes.commands.map(({ command: id }) => id).sort(), [
+    'ycda.reconcileFailedPilotCleanup',
+    'ycda.runChatPilot',
+  ]);
   assert.deepEqual(
-    manifest.contributes.commands.map(({ command: id }) => id).sort(),
-    ['ycda.reconcileFailedPilotCleanup', 'ycda.runChatPilot'],
+    subscriptions.map((entry) => entry?.name ?? entry?.id ?? entry),
+    [
+      'YCDA Analysis Trace',
+      participant,
+      'YCDA Chat Pilot',
+      'ycda.runChatPilot',
+      'ycda.reconcileFailedPilotCleanup',
+    ],
   );
+});
+
+test('registers the pinned pilot only in its supported environment', () => {
+  const { subscriptions, vscode, commands } = activationFixture('1.146.0');
+  activate({ subscriptions }, vscode);
   assert.deepEqual(
     commands.map(({ id }) => id),
     ['ycda.runChatPilot', 'ycda.reconcileFailedPilotCleanup'],
   );
-  assert.deepEqual(subscriptions, [channels[0], participant, channels[1], ...commands]);
+});
+
+test('does not register the pilot on other VS Code versions or platforms', () => {
+  const { subscriptions, vscode, commands } = activationFixture('1.110.0');
+  activate({ subscriptions }, vscode);
+  assert.deepEqual(commands, []);
+});
+
+test('a pilot load failure never prevents the chat participant from activating', () => {
+  const fixture = activationFixture('1.146.0');
+  const { subscriptions, vscode, channels } = fixture;
+  const pilotPath = require.resolve('../pilotCommand');
+  const originalLoad = require.cache[pilotPath];
+  // Simulate a broken optional pilot module, for example a missing runtime dependency.
+  require.cache[pilotPath] = {
+    id: pilotPath,
+    filename: pilotPath,
+    loaded: true,
+    exports: {
+      registerPilotCommand() {
+        throw Object.assign(new Error('missing ws runtime'), { code: 'MODULE_NOT_FOUND' });
+      },
+    },
+  };
+  try {
+    activate({ subscriptions }, vscode);
+  } finally {
+    if (originalLoad === undefined) delete require.cache[pilotPath];
+    else require.cache[pilotPath] = originalLoad;
+  }
+  assert.equal(fixture.registeredId, manifest.contributes.chatParticipants[0].id);
+  assert.equal(channels[0].name, 'YCDA Analysis Trace');
+  assert.match(
+    channels.at(-1).lines.join('\n'),
+    /pilot-unavailable=MODULE_NOT_FOUND; chat participant remains available/,
+  );
 });

@@ -6,6 +6,7 @@ YCDA adds the `@ycda` Copilot Chat participant. It requires VS Code 1.110 or new
 
 - `@ycda /plan` reviews approved workspace sources and returns a read-only plan.
 - `@ycda /analyze` asks once, before any model request or source inspection, to authorize sharing permitted project paths and files and writing `ycda-analysis/project-summary.md`. After approval, it proceeds without per-file prompts. It cannot run commands or edit project source files.
+- `@ycda /run-job` runs a phased `plan → test → implement → review → verify` job from a JSON job specification sent by the Python CLI. It loads validated `.github/agents/*.agent.md` and `.github/skills/*/SKILL.md` definitions, uses an 8-turn model budget per phase, persists a checkpoint at every phase boundary under `<project>/.ycda/jobs/<job-id>.json`, and stops with a persisted decision when blocked instead of guessing. See the [execution guide](../docs/agent-execution-guide.md#layer-a-orchestration).
 
 Analysis authorization is scoped to the displayed workspace and selected model for that request only. It requires workspace trust and expires when the request ends; cancellation stops further analysis. Known sensitive paths, symlinks, outside-workspace paths, size limits, and concurrent-edit checks stay enforced. An existing report is read and updated under the same upfront authorization. VS Code's own trust and provider-access prompts remain independent.
 

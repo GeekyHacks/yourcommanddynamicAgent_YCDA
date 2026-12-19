@@ -191,6 +191,24 @@ Any further pilot needs fresh approval. Require verified actual-model metadata, 
 
 The evidence is available in **YCDA Chat Pilot** Output and extension global state `ycda.chatPilot`. Treat saved `running`/`cleanup-failed` records as unresolved, not retryable successes. The prototype does not yet provide cross-window locking or restart reconciliation. Cancellation acknowledgement, background-work quiescence, and ambiguous session-creation timeouts require further validation before any batch integration.
 
+## Layer A orchestration
+
+`@ycda /run-job` and the CLI `run-job` command run a phased implementation job through the existing model loop and workspace tools. The CLI submits a single JSON job specification as the chat prompt, for example:
+
+```json
+{"role":"FOCWARE Engineer","skills":["security-review","task-patterns"],"goal":"Implement the requested feature"}
+```
+
+Resume reuses the same shape with `"jobId":"<id>"` and, for a blocked job, `"decision":"<the missing decision or approval>"`. One job has exactly one role, selected at creation; per-phase role switching is a future concern.
+
+The runner loads validated definitions from `.github/agents/*.agent.md` and `.github/skills/*/SKILL.md` in both the YCDA repository and the target project. YCDA's own definitions are the base; a target-project entry with the same `kind` and `name` overrides it, and non-conflicting entries from both remain available. Malformed definitions fail closed (the whole run stops rather than skipping a file). Role and skill guidance is merged into the phase prompt from these validated entries only; unmatched skill names are dropped.
+
+Phases run in order: `plan → test → implement → review → verify`. Each phase has an 8-turn model budget. The `plan` phase is read-only (only `list_files` and `read_file` are executed). A phase completes when the model returns an `answer` action with a one-sentence summary; a `checkpoint` action persists a progress note within the current phase. Every phase boundary persists a checkpoint and advances the phase. After `verify`, the job is marked `complete`.
+
+A `blocked` terminal state stops the run and persists the exact missing decision or approval. The model signals it with an `answer` whose message starts with `BLOCKED: `; budget exhaustion and repeated rejected responses also block with a resume-required decision. YCDA never re-plans to bypass an unspecified business rule. Resume keeps the stored role and requires an explicit `decision`; without one, the job stays blocked.
+
+Jobs and checkpoints are stored without a database under `<project>/.ycda/jobs/<job-id>.json` with atomic rename writes. `python3 ycda.py --project <project> status --jobs` lists them locally. Corrupt JSON fails closed for both the extension and the CLI.
+
 ## Troubleshooting
 
 - **No trace channel:** verify the extension activated and run `/analyze`; ordinary requests do not create trace entries.

@@ -5,6 +5,7 @@ const ACTION_EXAMPLES = {
   edit_file: { action: 'edit_file', path: 'previously shared path', content: 'complete replacement text' },
   create_file: { action: 'create_file', path: 'new workspace-relative path', content: 'complete file text' },
   run_command: { action: 'run_command', command: ['executable', 'argument'] },
+  checkpoint: { action: 'checkpoint', message: 'short progress note' },
 };
 
 const REJECTION_MESSAGES = {
@@ -71,7 +72,8 @@ function parseAction(text) {
 
 function analysisCorrection(rejection, reportCreated) {
   const examples = Object.values(ACTION_EXAMPLES).filter((example) =>
-    example.action !== 'run_command' && (reportCreated || example.action !== 'answer'));
+    example.action !== 'run_command' && example.action !== 'checkpoint' &&
+    (reportCreated || example.action !== 'answer'));
   return [
     `YCDA rejected the response (${rejection.reason}); no action from it was executed.`,
     rejection.correction,

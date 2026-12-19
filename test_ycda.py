@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 import ycda
+import ycda_vscode
 
 
 class AgentTests(unittest.TestCase):
@@ -49,8 +50,8 @@ class AgentTests(unittest.TestCase):
             self.assertRegex(sys.stdout.getvalue(), r"Rough analysis estimate: \d+-\d+ minutes after approval")
             return success
 
-        with mock.patch("ycda.vscode_cli_command", return_value=["Code.exe", "cli.js"]), \
-                mock.patch("ycda.subprocess.run", side_effect=run_vscode) as run:
+        with mock.patch("ycda_vscode.vscode_cli_command", return_value=["Code.exe", "cli.js"]), \
+                mock.patch("ycda_vscode.subprocess.run", side_effect=run_vscode) as run:
             result, output, _ = self.run_agent("analyze")
 
         self.assertEqual(result, 0)
@@ -74,8 +75,8 @@ class AgentTests(unittest.TestCase):
             args=[], returncode=0,
             stdout="ms-vscode.vscode-chat-customizations-evaluations\n",
         )
-        with mock.patch("ycda.vscode_cli_command", return_value=["code"]), \
-                mock.patch("ycda.subprocess.run", return_value=installed) as run:
+        with mock.patch("ycda_vscode.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda_vscode.subprocess.run", return_value=installed) as run:
             result, output, error = self.run_agent("analyze")
 
         self.assertEqual(result, 1)
@@ -87,8 +88,8 @@ class AgentTests(unittest.TestCase):
 
     def test_analyze_does_not_send_chat_when_extension_check_fails(self):
         failed = ycda.subprocess.CompletedProcess(args=[], returncode=1, stdout="")
-        with mock.patch("ycda.vscode_cli_command", return_value=["code"]), \
-                mock.patch("ycda.subprocess.run", return_value=failed) as run:
+        with mock.patch("ycda_vscode.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda_vscode.subprocess.run", return_value=failed) as run:
             result, _, error = self.run_agent("analyze")
 
         self.assertEqual(result, 1)
@@ -96,7 +97,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
 
     def test_analyze_reports_when_vscode_cli_is_unavailable(self):
-        with mock.patch("ycda.vscode_cli_command", side_effect=ValueError("VS Code CLI not found.")):
+        with mock.patch("ycda_vscode.vscode_cli_command", side_effect=ValueError("VS Code CLI not found.")):
             result, _, error = self.run_agent("analyze")
 
         self.assertEqual(result, 1)
@@ -106,8 +107,8 @@ class AgentTests(unittest.TestCase):
         success = ycda.subprocess.CompletedProcess(
             args=[], returncode=0, stdout="geekyhacks.ycda-copilot-chat\n",
         )
-        with mock.patch("ycda.vscode_cli_command", return_value=["code"]), \
-                mock.patch("ycda.subprocess.run", return_value=success), \
+        with mock.patch("ycda_vscode.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda_vscode.subprocess.run", return_value=success), \
                 mock.patch("ycda.apply_limits") as apply_limits:
             result, _, _ = self.run_agent("analyze")
 
@@ -129,11 +130,11 @@ class AgentTests(unittest.TestCase):
         cli.parent.mkdir(parents=True)
         cli.touch()
 
-        with mock.patch("ycda.shutil.which", return_value=str(wrapper)):
-            command = ycda.vscode_cli_command()
+        with mock.patch("ycda_vscode.shutil.which", return_value=str(wrapper)):
+            command = ycda_vscode.vscode_cli_command()
 
         self.assertEqual(command, [str(executable), str(cli)])
-        self.assertEqual(ycda.vscode_cli_environment(command)["ELECTRON_RUN_AS_NODE"], "1")
+        self.assertEqual(ycda_vscode.vscode_cli_environment(command)["ELECTRON_RUN_AS_NODE"], "1")
 
     def test_off_blocks_tools_but_allows_configuration_and_on(self):
         self.assertEqual(self.run_agent("off")[0], 0)
@@ -204,6 +205,94 @@ class AgentTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(json.loads(output), ycda.DEFAULTS)
+
+    def test_run_job_submits_chat_with_role_skills_and_goal(self):
+        installed = ycda.subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="geekyhacks.ycda-copilot-chat\n",
+        )
+        success = ycda.subprocess.CompletedProcess(args=[], returncode=0)
+
+        def run_vscode(command, **kwargs):
+            if "--list-extensions" in command:
+                return installed
+            self.assertRegex(sys.stdout.getvalue(), r"Job estimate: five phases")
+            return success
+
+        with mock.patch("ycda_vscode.vscode_cli_command", return_value=["Code.exe", "cli.js"]), \
+                mock.patch("ycda_vscode.subprocess.run", side_effect=run_vscode) as run:
+            result, output, _ = self.run_agent(
+                "run-job", "--role", "FOCWARE Engineer",
+                "--skills", "security-review, task-patterns",
+                "Add", "a", "feature",
+            )
+
+        self.assertEqual(result, 0)
+        self.assertIn("VS Code Chat", output)
+        self.assertEqual(run.call_args_list[0].args[0], [
+            "Code.exe", "cli.js", "--list-extensions",
+        ])
+        self.assertEqual(run.call_args_list[1].args[0], [
+            "Code.exe", "cli.js", "--reuse-window", str(self.root),
+        ])
+        self.assertEqual(run.call_args_list[2].args[0], [
+            "Code.exe", "cli.js", "chat", "--reuse-window", "--mode", "agent",
+            "@ycda /run-job {\"role\": \"FOCWARE Engineer\", "
+            "\"skills\": [\"security-review\", \"task-patterns\"], \"goal\": \"Add a feature\"}",
+        ])
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["cwd"], self.root)
+            self.assertFalse(call.kwargs.get("shell", False))
+
+    def test_run_job_does_not_apply_local_limits_to_vscode(self):
+        installed = ycda.subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="geekyhacks.ycda-copilot-chat\n",
+        )
+        with mock.patch("ycda_vscode.vscode_cli_command", return_value=["code"]), \
+                mock.patch("ycda_vscode.subprocess.run", return_value=installed), \
+                mock.patch("ycda.apply_limits") as apply_limits:
+            result, _, _ = self.run_agent("run-job", "--role", "FOCWARE Engineer", "Goal")
+        self.assertEqual(result, 0)
+        apply_limits.assert_not_called()
+
+    def test_build_job_spec_validates_role_and_goal(self):
+        namespace = ycda.argparse.Namespace(
+            role=" FOCWARE Engineer ", skills="a, b ,c", goal=["Add", "a feature"],
+        )
+        self.assertEqual(ycda_vscode.build_job_spec(namespace), {
+            "role": "FOCWARE Engineer", "skills": ["a", "b", "c"], "goal": "Add a feature",
+        })
+        with self.assertRaises(ValueError):
+            ycda_vscode.build_job_spec(ycda.argparse.Namespace(role="  ", skills="", goal=["x"]))
+        with self.assertRaises(ValueError):
+            ycda_vscode.build_job_spec(ycda.argparse.Namespace(role="R", skills="", goal=[]))
+
+    def test_status_jobs_lists_persisted_jobs(self):
+        jobs = self.root / ".ycda" / "jobs"
+        jobs.mkdir(parents=True)
+        (jobs / "a.json").write_text(json.dumps({
+            "id": "a", "status": "complete", "phase": "done", "role": "R",
+            "goal": "G", "createdAt": "2026-01-01T00:00:00Z",
+        }), encoding="utf-8")
+
+        result, output, _ = self.run_agent("status", "--jobs")
+
+        self.assertEqual(result, 0)
+        record = json.loads(output.strip().splitlines()[-1])
+        self.assertEqual(record["id"], "a")
+        self.assertEqual(record["status"], "complete")
+
+    def test_status_jobs_reports_no_jobs(self):
+        result, output, _ = self.run_agent("status", "--jobs")
+        self.assertEqual(result, 0)
+        self.assertEqual(output.strip(), "No jobs found.")
+
+    def test_status_jobs_rejects_corrupt_record(self):
+        jobs = self.root / ".ycda" / "jobs"
+        jobs.mkdir(parents=True)
+        (jobs / "broken.json").write_text("{not json", encoding="utf-8")
+        result, _, error = self.run_agent("status", "--jobs")
+        self.assertEqual(result, 1)
+        self.assertIn("Invalid job record broken.json", error)
 
     @unittest.skipUnless(hasattr(os, "sched_getaffinity"), "Linux CPU affinity required")
     def test_cpu_limit_uses_available_cores(self):

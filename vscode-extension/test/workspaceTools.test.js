@@ -214,6 +214,57 @@ test("never shares a secret-looking file", async () => {
     assert.equal(calls.some(([kind]) => kind === "readFile" || kind === "confirm"), false);
 });
 
+test("never shares deployment-style credential files", async () => {
+    const { calls, folder, tools } = fixture(
+        {
+            "config/deploy.yaml": "token: abc",
+            "settings.json": '{"secret": "x"}',
+            "config.yaml": "password: hunter2",
+            "tokens.json": '{"token":"y"}',
+        },
+        ["Share file"],
+    );
+
+    for (const filePath of ["config/deploy.yaml", "settings.json", "config.yaml", "tokens.json"]) {
+        const result = await tools.execute({ action: "read_file", path: filePath }, folder);
+        assert.equal(result.ok, false, filePath);
+        assert.match(result.message, /secrets/i, filePath);
+    }
+    assert.equal(calls.some(([kind]) => kind === "readFile" || kind === "confirm"), false);
+});
+
+test("still shares ordinary configuration-like project files", async () => {
+    const { folder, tools } = fixture(
+        {
+            "src/app.json": '{"ok": true}',
+            "docs/values.md": "# Values",
+        },
+        ["Share file", "Share file"],
+    );
+
+    for (const filePath of ["src/app.json", "docs/values.md"]) {
+        const result = await tools.execute({ action: "read_file", path: filePath }, folder);
+        assert.equal(result.ok, true, filePath);
+    }
+});
+
+test("refuses to apply an edit when the file changes after sharing", async () => {
+    const { folder, tools, root, documents } = fixture({ "src/app.py": "original" }, ["Share file"]);
+
+    const shared = await tools.execute({ action: "read_file", path: "src/app.py" }, folder);
+    assert.equal(shared.ok, true);
+    const doc = documents.get(require("node:path").join(root, "src/app.py"));
+    doc.setText("original\nconcurrent change");
+    const result = await tools.execute(
+        { action: "edit_file", path: "src/app.py", content: "model replacement" },
+        folder,
+    );
+
+    assert.equal(result.ok, false);
+    assert.match(result.message, /changed after it was shared|changed again/i);
+    assert.equal(doc.getText(), "original\nconcurrent change");
+});
+
 test("refuses symlink targets", async () => {
     const { folder, tools } = fixture(
         { "linked.txt": "outside" },

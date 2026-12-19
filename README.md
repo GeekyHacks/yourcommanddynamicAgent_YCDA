@@ -24,6 +24,21 @@ The terminal check requires `geekyhacks.ycda-copilot-chat` in `code --list-exten
 
 `inventory` is the local, filename-only report generator. It creates `ycda-analysis/README.md` and linked technical, behavioral, business, and instruction inventories. It does not understand project behavior or business requirements. Choose another `--output` if that directory already exists; existing reports are never overwritten.
 
+`run-job` delegates a phased implementation job to the extension through the same VS Code Chat path as `analyze`:
+
+```sh
+python3 ycda.py --project /path/to/project run-job --role "FOCWARE Engineer" \
+  --skills security-review,task-patterns "Implement the requested feature"
+```
+
+One job has one role, selected at creation. The participant loads the reusable definitions in `.github/agents/*.agent.md` and `.github/skills/*/SKILL.md` (YCDA's own definitions first, with same-name target-project overrides), then runs five phases — `plan → test → implement → review → verify` — with an 8-turn model budget per phase and a checkpoint persisted at every phase boundary under `<project>/.ycda/jobs/<job-id>.json`. A blocked phase stops and persists the exact missing decision or approval; resume requires an explicit user decision and never guesses. `status --jobs` lists persisted jobs locally without starting VS Code:
+
+```sh
+python3 ycda.py --project /path/to/project status --jobs
+```
+
+See the [execution guide](./docs/agent-execution-guide.md#layer-a-orchestration) for the phase protocol, job record shape, and resume rules.
+
 The guide asks what to do next. Give a goal, relevant paths, constraints, expected behavior, and acceptance tests. Enter one of the commands below, or `help` for the full list and `quit` to exit. Commands can also be run directly:
 
 ```sh

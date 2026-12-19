@@ -57,6 +57,42 @@ function resolveTarget(vscode, folder, requestedPath) {
   return { uri, relativePath: segments.join('/'), segments };
 }
 
+// Config-like files whose names commonly imply deployment credentials.
+const SENSITIVE_CONFIG_BASENAMES = new Set([
+  'config',
+  'configs',
+  'configuration',
+  'settings',
+  'secrets',
+  'secret',
+  'credentials',
+  'credential',
+  'deploy',
+  'deployment',
+  'values',
+  'application',
+  'appsettings',
+  'local',
+  'environment',
+  'auth',
+  'token',
+  'tokens',
+  'vault',
+  'passwords',
+  'password',
+]);
+const SENSITIVE_CONFIG_EXTENSIONS = /\.(?:json|ya?ml|ini|conf|cfg|toml|properties|xml|env)$/i;
+const SENSITIVE_NAME_SUFFIXES =
+  /(?:^|[._-])(?:secret|secrets|credential|credentials|password|passwd|token|apikey|api-key|private)(?:[._-]|$)/i;
+
+function isSensitiveConfigFile(base) {
+  const stem = base.replace(SENSITIVE_CONFIG_EXTENSIONS, '').replace(/^\.+/, '');
+  return (
+    SENSITIVE_NAME_SUFFIXES.test(stem) ||
+    (SENSITIVE_CONFIG_EXTENSIONS.test(base) && SENSITIVE_CONFIG_BASENAMES.has(stem))
+  );
+}
+
 function isSensitivePath(segments) {
   const lower = segments.map((segment) => segment.toLowerCase());
   const base = lower[lower.length - 1];
@@ -78,6 +114,7 @@ function isSensitivePath(segments) {
     base.startsWith('.env.') ||
     base.includes('secret') ||
     base.includes('credential') ||
+    isSensitiveConfigFile(base) ||
     ['id_rsa', 'id_ed25519'].includes(base) ||
     /\.(pem|key|p12|pfx|p8)$/i.test(base)
   );
@@ -320,6 +357,21 @@ function createWorkspaceTools(vscode, options = {}) {
       new vscode.Range(document.positionAt(0), document.positionAt(currentContent.length)),
       action.content,
     );
+    // Re-check immediately before writing to narrow the read/apply window.
+    const recheck = await statPath(vscode, folder, target);
+    const recheckContent = await (await vscode.workspace.openTextDocument(target.uri)).getText();
+    if (
+      !recheck ||
+      recheck.error ||
+      !(recheck.type & vscode.FileType.File) ||
+      recheck.size > MAX_FILE_BYTES ||
+      recheckContent !== previousContent
+    ) {
+      return {
+        ok: false,
+        message: 'The file changed again before the edit could be applied; read it again first.',
+      };
+    }
     const applied = await vscode.workspace.applyEdit(edit);
     if (!applied) {
       return { ok: false, message: 'VS Code could not apply the edit.' };

@@ -26,7 +26,9 @@ function createDeadline(parentToken, timeoutMs, kind) {
     },
     onCancellationRequested(listener, thisArgs, disposables) {
       let disposed = false;
-      const notify = () => { if (!disposed) listener.call(thisArgs); };
+      const notify = () => {
+        if (!disposed) listener.call(thisArgs);
+      };
       if (signal.aborted) queueMicrotask(notify);
       else signal.addEventListener('abort', notify, { once: true });
       const disposable = {
@@ -56,7 +58,8 @@ function createDeadline(parentToken, timeoutMs, kind) {
     const work = Promise.resolve().then(async () => {
       check();
       const result = await operation();
-      check();
+      // Do not throw for a cancellation that arrives while the operation finishes;
+      // the caller still observes it through the deadline token and can report it.
       return result;
     });
     try {
@@ -68,7 +71,9 @@ function createDeadline(parentToken, timeoutMs, kind) {
   }
 
   return {
-    token, check, wait,
+    token,
+    check,
+    wait,
     dispose() {
       clearTimeout(timer);
       subscription?.dispose();
@@ -77,7 +82,22 @@ function createDeadline(parentToken, timeoutMs, kind) {
 }
 
 async function runWithAnalysisDeadline(token, response, trace, run) {
-  const deadline = createDeadline(token, ANALYSIS_TIMEOUT_MS, 'analysis-timeout');
+  return runWithRequestDeadline(token, response, trace, run, { analysis: true });
+}
+
+// Bound every request (not only /analyze) so a stalled provider cannot hang a turn.
+// Analysis keeps its overall 10-minute budget; other requests rely on the per-attempt
+// model timeout enforced inside modelResponseRunner.
+async function runWithRequestDeadline(token, response, trace, run, options = {}) {
+  // Only /analyze has an overall deadline; ordinary requests rely on the
+  // per-attempt model timeout in modelResponseRunner.
+  const analysis = options.analysis === true;
+  const deadline = createDeadline(
+    token,
+    // Node clamps timers above ~24.8 days; use a finite bound for non-analysis requests.
+    analysis ? ANALYSIS_TIMEOUT_MS : 2_147_483_647,
+    analysis ? 'analysis-timeout' : 'request-timeout',
+  );
   deadline.turn = 0;
   deadline.attempt = 0;
   deadline.reportCreated = false;
@@ -87,13 +107,24 @@ async function runWithAnalysisDeadline(token, response, trace, run) {
   } catch (error) {
     if (!(error instanceof RequestStopped)) throw error;
     const reportStatus = deadline.reportWritePending
-      ? 'write-pending' : deadline.reportCreated ? 'created' : 'not-created';
-    trace?.stop(deadline.turn, deadline.attempt, error.kind,
-      error.kind === 'cancelled' ? 'cancelled' : 'timeout', reportStatus);
+      ? 'write-pending'
+      : deadline.reportCreated
+        ? 'created'
+        : 'not-created';
+    trace?.stop(
+      deadline.turn,
+      deadline.attempt,
+      error.kind,
+      error.kind === 'cancelled' ? 'cancelled' : 'timeout',
+      reportStatus,
+    );
     if (error.kind !== 'cancelled') {
-      const limit = error.kind === 'analysis-timeout'
-        ? 'the 10-minute analysis deadline'
-        : 'the three-attempt model limit (90 seconds per attempt)';
+      const limit =
+        error.kind === 'analysis-timeout'
+          ? 'the 10-minute analysis deadline'
+          : error.kind === 'request-timeout'
+            ? 'the request deadline'
+            : 'the three-attempt model limit (90 seconds per attempt)';
       const report = deadline.reportWritePending
         ? 'A report write was pending and may still complete in VS Code; inspect the report before retrying.'
         : deadline.reportCreated
@@ -107,5 +138,9 @@ async function runWithAnalysisDeadline(token, response, trace, run) {
 }
 
 module.exports = {
-  createDeadline, RequestStopped, runWithAnalysisDeadline, MODEL_ATTEMPT_TIMEOUT_MS,
+  createDeadline,
+  RequestStopped,
+  runWithAnalysisDeadline,
+  runWithRequestDeadline,
+  MODEL_ATTEMPT_TIMEOUT_MS,
 };

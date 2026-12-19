@@ -40,6 +40,10 @@
           {
             "name": "analyze",
             "description": "Read project evidence and create a linked purpose, stack, and workflow report."
+          },
+          {
+            "name": "run-job",
+            "description": "Run a phased plan, test, implement, review, and verify job from a JSON job specification."
           }
         ]
       }

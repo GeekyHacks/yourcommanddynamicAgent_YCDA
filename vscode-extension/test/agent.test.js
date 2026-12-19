@@ -228,7 +228,12 @@ test('shows activity only after the agent finishes', async () => {
 
 test('shows collected activity when a request is cancelled', async () => {
   const output = [];
-  const token = { isCancellationRequested: false };
+  const token = {
+    isCancellationRequested: false,
+    onCancellationRequested() {
+      return { dispose() {} };
+    },
+  };
   const handler = createAgentHandler(vscode, {
     async authorizeRequest() {
       return { ok: true };

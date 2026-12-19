@@ -5,11 +5,11 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shlex
-import shutil
 import subprocess
 import sys
+
+from ycda_vscode import launch_vscode_analysis, launch_vscode_job, build_job_spec
 
 
 DEFAULTS = {
@@ -138,89 +138,28 @@ def write_inventory_report(root, output_name):
         (directory / "README.md").write_text(text, encoding="utf-8")
     print(f"Inventory written to {output}")
 
-def vscode_cli_command():
-    command = shutil.which("code")
-    if not command:
-        raise ValueError("VS Code CLI 'code' was not found on PATH.")
-    if os.name != "nt" or Path(command).suffix.lower() not in {".cmd", ".bat"}:
-        return [command]
-    wrapper = Path(command)
-    try:
-        text = wrapper.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ValueError("Could not read the VS Code CLI launcher.") from exc
-    match = re.search(
-        r'"%~dp0(?P<exe>[^"]+\.exe)"\s+"%~dp0(?P<cli>[^"]*cli\.js)"',
-        text,
-        re.IGNORECASE,
-    )
-    if not match:
-        raise ValueError("Could not resolve the VS Code CLI launcher safely.")
-    executable = (wrapper.parent / match.group("exe")).resolve()
-    cli_script = (wrapper.parent / match.group("cli")).resolve()
-    if not executable.is_file() or not cli_script.is_file():
-        raise ValueError("The VS Code CLI launcher points to missing application files.")
-    return [str(executable), str(cli_script)]
-
-
-def vscode_cli_environment(command):
-    env = os.environ.copy()
-    if os.name == "nt" and len(command) == 2 and command[0].lower().endswith(".exe"):
-        env.pop("VSCODE_DEV", None)
-        env["ELECTRON_RUN_AS_NODE"] = "1"
-    return env
-
-
-def launch_vscode_analysis(root):
-    command = vscode_cli_command()
-    env = vscode_cli_environment(command)
-    installed = subprocess.run(
-        [*command, "--list-extensions"],
-        cwd=root,
-        check=False,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    if installed.returncode:
-        raise ValueError("Could not verify installed VS Code extensions. No chat request sent.")
-    extension_id = "geekyhacks.ycda-copilot-chat"
-    if extension_id not in {line.strip().lower() for line in installed.stdout.splitlines()}:
-        raise ValueError(
-            f"YCDA extension '{extension_id}' is not installed in the VS Code CLI profile. "
-            "Install YCDA in that profile and the receiving window's profile, or use "
-            "@ycda /analyze manually in its Extension Development Host. No chat request sent."
-        )
-    print(
-        "Rough analysis estimate: 2-10 minutes after approval. "
-        "YCDA extension 0.1.9+ stops incomplete analysis after 10 minutes, "
-        "with a 90-second deadline per model attempt.",
-        flush=True,
-    )
-    opened = subprocess.run(
-        [*command, "--reuse-window", str(root)],
-        cwd=root,
-        check=False,
-        env=env,
-    )
-    if opened.returncode:
-        print("VS Code could not open the requested project.", file=sys.stderr)
-        return opened.returncode
-    chat = subprocess.run(
-        [*command, "chat", "--reuse-window", "--mode", "agent", "@ycda /analyze"],
-        cwd=root,
-        check=False,
-        env=env,
-    )
-    if chat.returncode:
-        print(
-            "VS Code Chat did not complete successfully. Ensure YCDA and Copilot Chat are available.",
-            file=sys.stderr,
-        )
-        return chat.returncode
-    print(f"Submitted VS Code Chat request for {root}. Confirm @ycda /analyze and follow its progress in Chat.")
-    print("CLI success does not confirm participant routing or report completion.")
-    return 0
+def print_jobs(root):
+    jobs_dir = project_path(root, ".ycda/jobs")
+    paths = sorted(jobs_dir.glob("*.json")) if jobs_dir.exists() else []
+    if not paths:
+        print("No jobs found.")
+        return
+    records = []
+    for path in paths:
+        if path.is_symlink():
+            raise ValueError(f"Invalid job record {path.name}: symbolic links are not loaded.")
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid job record {path.name}: {exc}") from exc
+        if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+            raise ValueError(f"Invalid job record {path.name}: expected an object with an id.")
+        records.append(record)
+    for record in sorted(records, key=lambda item: item.get("createdAt", "")):
+        print(json.dumps(
+            {key: record.get(key) for key in ("id", "status", "phase", "role", "goal", "createdAt")},
+            sort_keys=True,
+        ))
 
 
 def estimate(args, config):
@@ -276,7 +215,8 @@ def parser():
     cli = argparse.ArgumentParser(description="User-directed project analysis and task tools.")
     cli.add_argument("--project", default=".", help="project root (default: current directory)")
     commands = cli.add_subparsers(dest="action", required=True)
-    commands.add_parser("status", help="show agent settings")
+    status = commands.add_parser("status", help="show agent settings")
+    status.add_argument("--jobs", action="store_true", help="list persisted jobs under .ycda/jobs")
     commands.add_parser("on", help="enable task tools")
     commands.add_parser("off", help="disable task tools")
     commands.add_parser("guide", help="ask for task instructions interactively")
@@ -286,6 +226,10 @@ def parser():
     settings.add_argument("--unlimited-cpu", action="store_true")
     settings.add_argument("--unlimited-memory", action="store_true")
     commands.add_parser("analyze", help="analyze the project using VS Code Copilot Chat")
+    run_job = commands.add_parser("run-job", help="run a phased job through VS Code Copilot Chat")
+    run_job.add_argument("--role", required=True, help="agent role name from .github/agents")
+    run_job.add_argument("--skills", default="", help="comma-separated skill names")
+    run_job.add_argument("goal", nargs="+", help="goal text")
     inventory_command = commands.add_parser("inventory", help="write a filename-based project inventory")
     inventory_command.add_argument("--output", default="ycda-analysis")
     inspect = commands.add_parser("inspect", help="read a UTF-8 project file")
@@ -313,7 +257,10 @@ def main(argv=None):
             raise ValueError("Project root must be an existing directory.")
         config = load_config(root)
         if args.action == "status":
-            print(json.dumps(config, indent=2))
+            if getattr(args, "jobs", False):
+                print_jobs(root)
+            else:
+                print(json.dumps(config, indent=2))
         elif args.action in ("on", "off"):
             config["enabled"] = args.action == "on"
             save_config(root, config)
@@ -334,12 +281,14 @@ def main(argv=None):
         else:
             if not config["enabled"]:
                 raise ValueError("Agent is off; use 'on' to enable task tools.")
-            if args.action != "analyze":
+            if args.action not in ("analyze", "run-job"):
                 apply_limits(config)
             if args.action == "guide":
                 guide(root)
             elif args.action == "analyze":
                 return launch_vscode_analysis(root)
+            elif args.action == "run-job":
+                return launch_vscode_job(root, build_job_spec(args))
             elif args.action == "inventory":
                 write_inventory_report(root, args.output)
             elif args.action == "inspect":
