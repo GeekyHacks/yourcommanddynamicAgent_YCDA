@@ -19,6 +19,17 @@ DEFAULTS = {
 }
 
 
+def configure_console_encoding():
+    # Windows consoles default to the ANSI code page (e.g. cp1252), which cannot
+    # encode every character in a UTF-8 project file. Emit UTF-8 so tools such as
+    # `inspect` can print file contents without raising UnicodeEncodeError.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def project_path(root, name):
     path = (root / name).resolve()
     if not path.is_relative_to(root):
@@ -250,6 +261,7 @@ def parser():
 
 
 def main(argv=None):
+    configure_console_encoding()
     args = parser().parse_args(argv)
     root = Path(args.project).resolve()
     try:

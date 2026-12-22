@@ -112,7 +112,7 @@ function registerPilotCommand(
       activeStage = 'opening-chat';
       await api.commands.executeCommand('vscode.open', link);
       notify('showInformationMessage',
-        'GPT-6 Luna and terminal completion verified. Native chat visibility still needs inspection. No coordinator started.',
+        'DeepSeek V4 Pro and terminal completion verified. Native chat visibility still needs inspection. No coordinator started.',
       );
       return result;
     } catch {

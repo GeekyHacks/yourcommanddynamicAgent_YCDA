@@ -9,7 +9,7 @@ const net = require('node:net');
 const { WebSocketServer } = require('ws');
 const { validEndpoint, connectTransport, connectHost, probeHostPipe } = require('../pilotHost');
 const {
-  TOOL, pilotWorkspace, createPilotWorkspace, cleanupPilotWorkspace, assertPilotAgent,
+  TOOL, pilotWorkspace, createPilotWorkspace, cleanupPilotWorkspace, assertPilotAgent, assertPilotTools,
 } = require('../pilotWorkspace');
 const {
   registerPilotCommand, COMMAND, CLEANUP_COMMAND, STATE_KEY, HISTORY_KEY,
@@ -164,15 +164,29 @@ test('host initialization failures identify their protocol stage and preserve cl
   });
 });
 
-test('host customization evidence must preserve the explicit nonempty tool allowlist', () => {
+test('host customization evidence preserves the exact model and rejects active hooks', () => {
   const uri = 'file:///C:/pilot/.github/agents/ycda-pilot.agent.md';
-  const agent = { type: 'agent', uri, model: 'gpt-6-luna', tools: [TOOL] };
+  const agent = { type: 'agent', uri, model: 'deepseek/deepseek-v4-pro' };
   assert.equal(assertPilotAgent([{ type: 'directory', children: [agent] }], uri), uri);
-  for (const changes of [
-    { tools: [] }, { tools: ['shell'] }, { tools: [TOOL, 'shell'] },
-    { enabled: false }, { model: 'auto' },
-  ]) assert.throws(() => assertPilotAgent([{ ...agent, ...changes }], uri));
+  assert.throws(() => assertPilotAgent([{ ...agent, model: 'auto' }], uri), /exact pilot model/);
+  assert.throws(() => assertPilotAgent([{ ...agent, enabled: false }], uri), /confirm the pilot agent/);
   assert.throws(() => assertPilotAgent([agent, { type: 'hook' }], uri), /active hooks/);
+});
+
+test('active client must keep the explicit nonempty tool allowlist', () => {
+  const clients = [{ clientId: 'me', tools: [{ name: TOOL }] }];
+  assert.equal(assertPilotTools(clients, 'me').clientId, 'me');
+  for (const tools of [[], [{ name: 'shell' }], [{ name: TOOL }, { name: 'shell' }], undefined]) {
+    assert.throws(() => assertPilotTools([{ clientId: 'me', tools }], 'me'), /tool allowlist/);
+  }
+  assert.throws(() => assertPilotTools(clients, 'other'), /tool allowlist/);
+});
+
+test('assertPilotAgent matches the host percent-encoded drive-letter URI form', () => {
+  const local = 'file:///C:/Users/ABDU/AppData/Local/Temp/pilot/.github/agents/ycda-pilot.agent.md';
+  const host = 'file:///c%3A/Users/ABDU/AppData/Local/Temp/pilot/.github/agents/ycda-pilot.agent.md';
+  const agent = { type: 'agent', uri: host, model: 'deepseek/deepseek-v4-pro' };
+  assert.equal(assertPilotAgent([{ type: 'directory', children: [agent] }], local), host);
 });
 
 test('cleanup removes owned files but preserves unexpected files and rejects changed agents', async () => {

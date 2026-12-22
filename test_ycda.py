@@ -154,6 +154,18 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.run_agent("add-test", "test_app.py", "--content", "overwrite")[0], 1)
         self.assertEqual(self.run_agent("inspect", "../outside")[0], 1)
 
+    def test_inspect_prints_unicode_content_on_legacy_windows_console(self):
+        (self.root / "unicode.md").write_text("arrow \u2192 end", encoding="utf-8")
+        buffer = io.BytesIO()
+        stream = io.TextIOWrapper(buffer, encoding="cp1252", write_through=True)
+        with mock.patch.object(ycda.sys, "stdout", stream):
+            result = ycda.main(["--project", str(self.root), "inspect", "unicode.md"])
+        stream.flush()
+        output = buffer.getvalue()
+        stream.detach()
+        self.assertEqual(result, 0)
+        self.assertEqual(output.decode("utf-8"), "arrow \u2192 end")
+
     def test_run_propagates_exit_status(self):
         result, _, _ = self.run_agent("run", "--", sys.executable, "-c", "raise SystemExit(7)")
         self.assertEqual(result, 7)

@@ -13,7 +13,7 @@ const AGENT = [
   '---',
   'name: YCDA No Database Pilot',
   'description: Harmless arithmetic visibility pilot with no workspace tools.',
-  'model: gpt-6-luna',
+  'model: deepseek/deepseek-v4-pro',
   `tools: ["${TOOL}"]`,
   'disable-model-invocation: true',
   '---',
@@ -30,8 +30,8 @@ const PLUGIN_MANIFEST = `${JSON.stringify({
 }, null, 2)}\n`;
 
 function pilotWorkspace(root) {
-  const agent = path.join(root, 'com.github.copilot', 'agents', 'ycda-pilot.agent.md');
-  const legacyAgent = path.join(root, '.github', 'agents', 'ycda-pilot.agent.md');
+  const agent = path.join(root, '.github', 'agents', 'ycda-pilot.agent.md');
+  const legacyAgent = path.join(root, 'com.github.copilot', 'agents', 'ycda-pilot.agent.md');
   return {
     root,
     agent,
@@ -94,6 +94,14 @@ async function cleanupPilotWorkspace(workspace) {
   }
 }
 
+function normalizeUri(uri) {
+  try {
+    return decodeURIComponent(uri).toLowerCase();
+  } catch {
+    return String(uri).toLowerCase();
+  }
+}
+
 function assertPilotAgent(customizations, agentUri) {
   let selected;
   function inspect(entries, enabled = true) {
@@ -103,21 +111,28 @@ function assertPilotAgent(customizations, agentUri) {
       if (item.type === 'hook') {
         throw new PilotValidationError('active-hook', 'Pilot cannot run with active hooks.');
       }
-      if (item.type === 'agent' && item.uri?.toLowerCase() === agentUri.toLowerCase()) selected = item;
+      if (item.type === 'agent' && normalizeUri(item.uri) === normalizeUri(agentUri)) selected = item;
       inspect(item.children, active);
     }
   }
   inspect(customizations);
   if (!selected) throw new PilotValidationError('agent-not-found', 'Host did not confirm the pilot agent.');
-  if (selected.model !== 'gpt-6-luna') {
+  if (selected.model !== 'deepseek/deepseek-v4-pro') {
     throw new PilotValidationError('agent-model-mismatch', 'Host did not confirm the exact pilot model.');
-  }
-  if (selected.tools?.length !== 1 || selected.tools[0] !== TOOL) {
-    throw new PilotValidationError('agent-tools-mismatch', 'Host did not confirm the pilot tool allowlist.');
   }
   return selected.uri;
 }
 
+function assertPilotTools(activeClients, clientId) {
+  const client = (activeClients || []).find(item => item.clientId === clientId);
+  const tools = client?.tools;
+  if (!Array.isArray(tools) || tools.length !== 1 || tools[0]?.name !== TOOL) {
+    throw new PilotValidationError('agent-tools-mismatch', 'Host did not confirm the pilot tool allowlist.');
+  }
+  return client;
+}
+
 module.exports = {
   TOOL, PilotValidationError, pilotWorkspace, createPilotWorkspace, cleanupPilotWorkspace, assertPilotAgent,
+  assertPilotTools,
 };

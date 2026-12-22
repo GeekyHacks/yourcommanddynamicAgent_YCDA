@@ -38,7 +38,7 @@ test('create session publishes the owned pilot plugin as an active-client custom
       root: {
         agents: [{
           provider: 'copilotcli',
-          models: [{ id: 'gpt-6-luna', name: 'GPT-6 Luna' }],
+          models: [{ id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro' }],
         }],
       },
     }),
@@ -74,8 +74,8 @@ test('pilot workspace contains the Copilot agent plugin and removes only unchang
     originalManifest = await fs.readFile(workspace.manifest, 'utf8');
     const agent = await fs.readFile(workspace.agent, 'utf8');
     assert.equal(JSON.parse(originalManifest).name, 'ycda-no-database-pilot');
-    assert.match(agent, /model: gpt-6-luna/);
-    assert.match(workspace.agent, /com\.github\.copilot[\\/]agents/);
+    assert.match(agent, /model: deepseek\/deepseek-v4-pro/);
+    assert.match(workspace.agent, /\.github[\\/]agents/);
 
     await fs.writeFile(workspace.manifest, 'user edit');
     try {

@@ -89,7 +89,7 @@ function failedSessionDependencies(disposeFails = false) {
       options.onProgress({ progress: 3, total: 9 });
       return {
         client, clientId: 'test-client',
-        root: { agents: [{ provider: 'copilotcli', models: [{ id: 'gpt-6-luna', name: 'GPT-6 Luna' }] }] },
+        root: { agents: [{ provider: 'copilotcli', models: [{ id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro' }] }] },
       };
     },
     connectProgressToken: () => connectProgressToken,
@@ -129,7 +129,7 @@ test('validation failures save only allowlisted reasons without sending a turn',
     { reason: 'agent-not-found', customizations: () => [] },
     { reason: 'active-hook', customizations: uri => [{ type: 'agent', uri }, { type: 'hook', text: secret }] },
     { reason: 'agent-model-mismatch', customizations: uri => [{ type: 'agent', uri, model: secret }] },
-    { reason: 'agent-tools-mismatch', customizations: uri => [{ type: 'agent', uri, model: 'gpt-6-luna', tools: [secret] }] },
+    { reason: 'agent-tools-mismatch', tools: [{ name: secret }] },
     { reason: 'invalid-chat-identity', chat: secret },
     { reason: 'chat-not-fresh', activeTurn: { text: secret } },
     { step: 'agent-customization', customizations: () => { throw new Error(secret); } },
@@ -152,9 +152,10 @@ test('validation failures save only allowlisted reasons without sending a turn',
       const state = {
         lifecycle: 'creating',
         defaultChat: item.chat || 'ahp-chat:/owned',
+        activeClients: [{ clientId: 'test-client', tools: item.tools || [{ name: TOOL }] }],
         get customizations() {
           return item.customizations ? item.customizations(agentUri)
-            : [{ type: 'agent', uri: agentUri, model: 'gpt-6-luna', tools: [TOOL] }];
+            : [{ type: 'agent', uri: agentUri, model: 'deepseek/deepseek-v4-pro' }];
         },
       };
       return {
@@ -212,7 +213,7 @@ test('waits for the pilot agent customization before sending from a deferred def
     dispatch(channel, action) {
       calls.push({ channel, action });
       if (channel === chat && action.type === 'chat/turnStarted') {
-        observeChat({ channel, action: { type: 'chat/usage', turnId: action.turnId, usage: { model: 'gpt-6-luna' } } });
+        observeChat({ channel, action: { type: 'chat/usage', turnId: action.turnId, usage: { model: 'deepseek/deepseek-v4-pro' } } });
         observeChat({ channel, action: { type: 'chat/turnComplete', turnId: action.turnId, duration: 1 } });
       }
     },
@@ -233,7 +234,7 @@ test('waits for the pilot agent customization before sending from a deferred def
     loadProtocol: async () => ({ sessionReducer: state => state, chatReducer: state => state }),
     connectHost: async () => ({
       client, clientId: 'test-client',
-      root: { agents: [{ provider: 'copilotcli', models: [{ id: 'gpt-6-luna', name: 'GPT-6 Luna' }] }] },
+      root: { agents: [{ provider: 'copilotcli', models: [{ id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro' }] }] },
     }),
     createWorkspace: async workspace => { agentUri = workspace.agentUri; },
     cleanupWorkspace: async () => { calls.push('cleanup-workspace'); },
@@ -243,6 +244,7 @@ test('waits for the pilot agent customization before sending from a deferred def
         const state = {
           lifecycle: 'creating',
           defaultChat: chat,
+          activeClients: [{ clientId: 'test-client', tools: [{ name: TOOL }] }],
           customizations: [],
         };
         return {
@@ -252,7 +254,7 @@ test('waits for the pilot agent customization before sending from a deferred def
               calls.push('publish-agent-customization');
               state.customizations = [{
                 type: 'plugin',
-                children: [{ type: 'agent', uri: agentUri, model: 'gpt-6-luna', tools: [TOOL] }],
+                children: [{ type: 'agent', uri: agentUri, model: 'deepseek/deepseek-v4-pro', tools: [TOOL] }],
               }];
             }
             if (!predicate(state)) throw new Error('Deferred chat was not available.');
@@ -274,12 +276,82 @@ test('waits for the pilot agent customization before sending from a deferred def
 
   assert.equal(result.status, 'awaiting-visibility');
   assert.equal(result.sessionLifecycle, 'creating');
-  assert.equal(result.actualModel, 'gpt-6-luna');
+  assert.equal(result.actualModel, 'deepseek/deepseek-v4-pro');
   assert.equal(result.terminal, 'chat/turnComplete');
   assert.ok(calls.indexOf('publish-agent-customization')
     < calls.findIndex(call => call.channel === chat && call.action.type === 'chat/turnStarted'));
   assert.ok(calls.some(call => call.channel === chat && call.action.type === 'chat/turnStarted'));
   assert.ok(calls.includes('cleanup-workspace'));
+});
+
+test('a passing retained-visibility run is not marked cleanup-failed when the host holds the workspace', async () => {
+  let session;
+  const chat = 'ahp-chat:/owned';
+  let agentUri;
+  let observeChat;
+  const client = {
+    connectionState: { status: 'connected' },
+    async request(method) {
+      if (method === 'resolveSessionConfig') {
+        return { values: { effectiveApprovalMode: 'default', permissions: { allow: [], deny: ['Shell', 'Read', 'Edit', 'WebFetch'] } } };
+      }
+      return {};
+    },
+    dispatch(channel, action) {
+      if (channel === chat && action.type === 'chat/turnStarted') {
+        observeChat({ channel, action: { type: 'chat/usage', turnId: action.turnId, usage: { model: 'deepseek-v4-pro' } } });
+        observeChat({ channel, action: { type: 'chat/turnComplete', turnId: action.turnId, duration: 1 } });
+      }
+    },
+    events() {
+      return (async function* () {
+        yield { channel: 'ahp-root://', event: { type: 'sessionRemoved', params: { session } } };
+      }());
+    },
+    async shutdown() { this.connectionState = { status: 'closed' }; },
+  };
+  const result = await runChatPilot({
+    registry: 'unused', storage: os.tmpdir(),
+    token: { isCancellationRequested: false }, save: async () => {}, progress() {},
+  }, {
+    loadProtocol: async () => ({ sessionReducer: state => state, chatReducer: state => state }),
+    connectHost: async () => ({
+      client, clientId: 'test-client',
+      root: { agents: [{ provider: 'copilotcli', models: [{ id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro' }] }] },
+    }),
+    createWorkspace: async workspace => { agentUri = workspace.agentUri; },
+    cleanupWorkspace: async () => { throw new Error('host holds workspace'); },
+    watchChannel: async (_client, channel, _reducer, observe) => {
+      if (channel.startsWith('ahp-session:/')) {
+        session = channel;
+        const state = {
+          lifecycle: 'creating',
+          defaultChat: chat,
+          activeClients: [{ clientId: 'test-client', tools: [{ name: TOOL }] }],
+          customizations: [{ type: 'agent', uri: agentUri, model: 'deepseek/deepseek-v4-pro' }],
+        };
+        return {
+          state: () => state,
+          wait: async predicate => {
+            if (!predicate(state)) throw new Error('Session not ready.');
+            return state;
+          },
+          close: async () => {},
+        };
+      }
+      observeChat = observe;
+      return {
+        state: () => ({ activeTurn: undefined, turns: [] }),
+        wait: async predicate => {
+          if (!predicate()) throw new Error('Pilot turn did not complete.');
+        },
+        close: async () => {},
+      };
+    },
+  });
+  assert.equal(result.status, 'awaiting-visibility');
+  assert.equal(result.sessionDisposal, 'retained-for-visibility');
+  assert.equal(result.cleanup.workspace, false);
 });
 
 test('session disposal must be acknowledged and confirmed by the root removal event', async () => {

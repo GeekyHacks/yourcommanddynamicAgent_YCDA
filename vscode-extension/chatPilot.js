@@ -1,10 +1,11 @@
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { connectHost } = require('./pilotHost');
-const { REQUIRED_MODEL, createPilotEvidence } = require('./pilotEvidence');
+const { REQUIRED_MODEL, REQUIRED_MODEL_NAME, createPilotEvidence } = require('./pilotEvidence');
 const { watchChannel } = require('./pilotChannel');
 const {
   TOOL, PilotValidationError, pilotWorkspace, createPilotWorkspace, cleanupPilotWorkspace, assertPilotAgent,
+  assertPilotTools,
 } = require('./pilotWorkspace');
 
 const PERMISSIONS = { allow: [], deny: ['Shell', 'Read', 'Edit', 'WebFetch'] };
@@ -148,7 +149,7 @@ async function runChatPilot({ registry, storage, token, save, progress }, depend
       },
     });
     const provider = host.root.agents.find(agent => agent.provider === 'copilotcli');
-    if (!provider?.models.some(model => model.id === REQUIRED_MODEL && model.name === 'GPT-6 Luna')) {
+    if (!provider?.models.some(model => model.id === REQUIRED_MODEL && model.name === REQUIRED_MODEL_NAME)) {
       throw new Error('Required model is unavailable.');
     }
     await stage('preparing');
@@ -199,6 +200,7 @@ async function runChatPilot({ registry, storage, token, save, progress }, depend
       if (typeof state.defaultChat !== 'string') return false;
       try {
         agentUri = assertPilotAgent(state.customizations, workspace.agentUri);
+        assertPilotTools(state.activeClients, host.clientId);
         return true;
       } catch (error) {
         if (error instanceof PilotValidationError && error.reason === 'agent-not-found') return false;
@@ -306,7 +308,9 @@ async function runChatPilot({ registry, storage, token, save, progress }, depend
         record.cleanup.workspace = false;
       }
     }
-    if (!Object.values(record.cleanup).every(Boolean) || record.sessionDisposal === 'failed') {
+    const retained = record.sessionDisposal === 'retained-for-visibility';
+    if (record.sessionDisposal === 'failed'
+        || (!retained && !Object.values(record.cleanup).every(Boolean))) {
       record.status = 'cleanup-failed';
     }
     record.stage = 'finished';

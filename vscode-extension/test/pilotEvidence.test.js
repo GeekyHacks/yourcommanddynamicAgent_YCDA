@@ -5,7 +5,7 @@ const { createPilotEvidence } = require('../pilotEvidence');
 const chat = 'ahp-chat:/owned';
 const turnId = 'owned-turn';
 const envelope = (action, channel = chat) => ({ channel, action });
-const usage = (model = 'gpt-6-luna') =>
+const usage = (model = 'deepseek/deepseek-v4-pro') =>
   envelope({ type: 'chat/usage', turnId, usage: { model } });
 const completed = () => envelope({ type: 'chat/turnComplete', turnId, duration: 1 });
 
@@ -17,7 +17,15 @@ test('requires correlated host model usage and terminal completion, not reply te
   assert.equal(evidence.result().status, 'pending');
   evidence.observe(completed());
   assert.equal(evidence.result().status, 'complete');
-  assert.equal(evidence.result().actualModel, 'gpt-6-luna');
+  assert.equal(evidence.result().actualModel, 'deepseek/deepseek-v4-pro');
+});
+
+test('accepts the host usage-form model id without the provider prefix', () => {
+  const evidence = createPilotEvidence(chat, turnId);
+  evidence.observe(usage('deepseek-v4-pro'));
+  evidence.observe(completed());
+  assert.equal(evidence.result().status, 'complete');
+  assert.equal(evidence.result().actualModel, 'deepseek-v4-pro');
 });
 
 test('rejects wrong model or missing model evidence even after completion', () => {
