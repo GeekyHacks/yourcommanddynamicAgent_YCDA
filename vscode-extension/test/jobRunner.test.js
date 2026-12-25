@@ -21,13 +21,9 @@ function fixtureRoot() {
   fs.mkdirSync(agents, { recursive: true });
   fs.writeFileSync(
     path.join(agents, 'focware-engineer.agent.md'),
-    [
-      '---',
-      'name: FOCWARE Engineer',
-      'description: "Primary working agent."',
-      '---',
-      'body',
-    ].join('\n'),
+    ['---', 'name: FOCWARE Engineer', 'description: "Primary working agent."', '---', 'body'].join(
+      '\n',
+    ),
     'utf8',
   );
   return root;
@@ -68,7 +64,12 @@ function executeRecorder() {
 }
 
 function spec(root, overrides = {}) {
-  return { role: 'FOCWARE Engineer', skills: ['security-review'], goal: 'Add a feature', ...overrides };
+  return {
+    role: 'FOCWARE Engineer',
+    skills: ['security-review'],
+    goal: 'Add a feature',
+    ...overrides,
+  };
 }
 
 async function runJob(root, model, specValue, requestTools, options = {}) {
@@ -99,10 +100,13 @@ function savedJob(root) {
 }
 
 test('parseJobSpec accepts a valid job spec and rejects malformed ones', () => {
-  assert.deepEqual(
-    parseJobSpec('{"role":"R","skills":["a","a"],"goal":"G"}').spec,
-    { role: 'R', skills: ['a'], goal: 'G', jobId: undefined, decision: undefined },
-  );
+  assert.deepEqual(parseJobSpec('{"role":"R","skills":["a","a"],"goal":"G"}').spec, {
+    role: 'R',
+    skills: ['a'],
+    goal: 'G',
+    jobId: undefined,
+    decision: undefined,
+  });
   for (const invalid of [
     '',
     'not json',
@@ -127,13 +131,10 @@ test('runs all five phases and persists a complete job with a checkpoint per pha
   const job = savedJob(root);
   assert.equal(job.status, 'complete');
   assert.equal(job.phase, 'done');
-  assert.deepEqual(job.checkpoints.map((entry) => entry.phase), [
-    'plan',
-    'test',
-    'implement',
-    'review',
-    'verify',
-  ]);
+  assert.deepEqual(
+    job.checkpoints.map((entry) => entry.phase),
+    ['plan', 'test', 'implement', 'review', 'verify'],
+  );
   assert.match(response.output.join('\n'), /completed all phases/);
 });
 
@@ -188,7 +189,12 @@ test('resume without a decision stays blocked; a supplied decision continues the
     action: 'answer',
     message: `${phase} summary`,
   }));
-  await runJob(root, modelWith(actions), spec(root, { jobId, decision: 'database approved' }), executeRecorder());
+  await runJob(
+    root,
+    modelWith(actions),
+    spec(root, { jobId, decision: 'database approved' }),
+    executeRecorder(),
+  );
 
   const resumed = savedJob(root);
   assert.equal(resumed.status, 'complete');
@@ -238,5 +244,45 @@ test('a checkpoint action persists a note when the phase does not complete', asy
   const job = savedJob(root);
   assert.equal(job.status, 'blocked');
   assert.equal(job.phase, 'plan');
-  assert.deepEqual(job.checkpoints.map((entry) => entry.summary), ['mid-plan note']);
+  assert.deepEqual(
+    job.checkpoints.map((entry) => entry.summary),
+    ['mid-plan note'],
+  );
+});
+
+test('emits a change event for the workspace after job writes', async () => {
+  const { createJobEvents } = require('../jobEvents');
+  const root = fixtureRoot();
+  const jobEvents = createJobEvents();
+  const changes = [];
+  const unsubscribe = jobEvents.onChange((changedRoot) => changes.push(changedRoot));
+  const actions = ['plan', 'test', 'implement', 'review', 'verify'].map((phase) => ({
+    action: 'answer',
+    message: `${phase} summary`,
+  }));
+  await runJob(root, modelWith(actions), spec(root), executeRecorder(), { jobEvents });
+  unsubscribe();
+
+  assert.ok(changes.length >= 1);
+  assert.ok(changes.every((changedRoot) => changedRoot === root));
+});
+
+test('a cancelled job is persisted as blocked with a resumable decision', async () => {
+  const root = fixtureRoot();
+  const response = responseWith();
+  const token = { isCancellationRequested: true };
+  await createJobRunner(vscode, { ycdaRoot: root })(
+    { command: 'run-job', model: modelWith([]), prompt: JSON.stringify(spec(root)) },
+    { history: [] },
+    response,
+    token,
+    executeRecorder(),
+    { uri: { fsPath: root, scheme: 'file' } },
+    [],
+  );
+
+  const job = savedJob(root);
+  assert.equal(job.status, 'blocked');
+  assert.match(job.blocked.decision, /cancelled/i);
+  assert.match(response.output.join('\n'), /cancelled/i);
 });

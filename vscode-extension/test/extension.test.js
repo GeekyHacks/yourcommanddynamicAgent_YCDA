@@ -385,6 +385,7 @@ function activationFixture(version) {
   const participant = { dispose() {} };
   const commands = [];
   const channels = [];
+  const views = [];
   let registeredId;
   const vscode = {
     version,
@@ -401,6 +402,11 @@ function activationFixture(version) {
         };
         channels.push(channel);
         return channel;
+      },
+      registerWebviewViewProvider(id) {
+        const view = { id, dispose() {} };
+        views.push(view);
+        return view;
       },
     },
     commands: {
@@ -423,6 +429,7 @@ function activationFixture(version) {
     participant,
     commands,
     channels,
+    views,
     get registeredId() {
       return registeredId;
     },
@@ -442,6 +449,7 @@ test('activates the chat participant declared in the extension manifest', () => 
     ['analyze', 'plan', 'run-job'],
   );
   assert.deepEqual(manifest.contributes.commands.map(({ command: id }) => id).sort(), [
+    'ycda.openOperatorConsole',
     'ycda.reconcileFailedPilotCleanup',
     'ycda.runChatPilot',
   ]);
@@ -453,6 +461,8 @@ test('activates the chat participant declared in the extension manifest', () => 
       'YCDA Chat Pilot',
       'ycda.runChatPilot',
       'ycda.reconcileFailedPilotCleanup',
+      'ycda.operatorConsole',
+      'ycda.openOperatorConsole',
     ],
   );
 });
@@ -462,14 +472,17 @@ test('registers the pinned pilot only in its supported environment', () => {
   activate({ subscriptions }, vscode);
   assert.deepEqual(
     commands.map(({ id }) => id),
-    ['ycda.runChatPilot', 'ycda.reconcileFailedPilotCleanup'],
+    ['ycda.runChatPilot', 'ycda.reconcileFailedPilotCleanup', 'ycda.openOperatorConsole'],
   );
 });
 
 test('does not register the pilot on other VS Code versions or platforms', () => {
   const { subscriptions, vscode, commands } = activationFixture('1.110.0');
   activate({ subscriptions }, vscode);
-  assert.deepEqual(commands, []);
+  assert.deepEqual(
+    commands.map(({ id }) => id),
+    ['ycda.openOperatorConsole'],
+  );
 });
 
 test('a pilot load failure never prevents the chat participant from activating', () => {

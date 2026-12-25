@@ -40,6 +40,36 @@ The first packaging run may download `@vscode/vsce` with npm. Sign in to GitHub 
 
 For development, restore the locked dependencies with `npm.cmd ci --ignore-scripts`, open this folder in VS Code, and press **F5** to launch an Extension Development Host. Run the Node-only regression suite with `npm.cmd test`. Packaging must include runtime dependencies; do not use `--no-dependencies`.
 
+## Operator Console
+
+The Operator Console is a sidebar for starting and watching YCDA jobs without using chat commands. It is built for anyone, including non-technical operators: you pick from a small set of presets and describe the work in plain language; you never type role names, skill names, or JSON.
+
+**Open it** — click the **YCDA Operator** icon in the activity bar, or run **YCDA: Open Operator Console** from the command palette.
+
+### Start a job
+
+1. Pick a preset: **Implement a change**, **Fix a bug**, **Security review**, or **Database change**.
+2. Describe what you want done in the goal box.
+3. Click **Start job**.
+4. Approve the **Authorize this YCDA request?** dialog. This is the only approval point for a console job; it covers the same scope as the chat `/run-job` request.
+
+**Watch a job** — every job shows a color-coded status and a five-step timeline (**Plan → Test → Implement → Review → Verify**). The list refreshes live as phases finish. While the authorization dialog is open, the job shows an amber **Waiting for approval** state. After you approve, it moves to **In progress**, and the steps fill in as they complete. Each job is recorded under `<project>/.ycda/jobs/<job-id>.json`.
+
+**If a job stops** — a stopped job turns red (**Waiting for a decision**) and shows exactly what it needs. Select it and click **Copy details for a developer** to put a short summary (job id, goal, status, needed decision) on your clipboard.
+
+### Verifying the console works (first run)
+
+1. Open a trusted, local folder in VS Code; sign in to Copilot Chat and select a model.
+2. Launch the extension (F5) and open the **YCDA Operator** icon.
+3. The first time, a **Welcome** box appears with short instructions. Click **Got it** — it should not come back after you reopen the console.
+4. With no jobs yet, the list shows **No jobs yet**.
+5. Start a job and approve the consent dialog. Watch the row move from **Waiting for approval** to **In progress** and the timeline advance.
+6. Start another job and click **Cancel** in the consent dialog — the job appears red with the reason **The request was not authorized, so no work was started.**
+7. Select that job and click **Copy details for a developer**, then paste to confirm the summary includes the job id, goal, status, and decision.
+8. Run `@ycda /run-job` in chat as well — the console should show that job too, since both share the same job store.
+
+**If nothing appears** — check the **YCDA Analysis Trace** Output channel and the Extension Development Host developer tools (**Help > Toggle Developer Tools**). The console requires a trusted, local file-backed folder and a model selected in Copilot Chat. The consent dialog is modal, so while it is open the sidebar may be blocked; the persisted job record is the deterministic way to confirm the waiting state.
+
 ## Experimental no-database pilot
 
 **YCDA: Run No-Database Chat Pilot** (`ycda.runChatPilot`) is a Command Palette prototype, not a phase runner. It requires trusted local Windows VS Code **1.146.0**, exactly one live editor-owned AHP **1.1.0** host, and the exact `deepseek/deepseek-v4-pro` model. It never substitutes another model.

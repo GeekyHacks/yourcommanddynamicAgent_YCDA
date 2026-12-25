@@ -2,8 +2,12 @@
   "name": "ycda-copilot-chat",
   "displayName": "Your Command Dynamic Agent",
   "description": "Use the model selected in Copilot Chat with YCDA.",
-  "version": "0.1.10",
+  "version": "0.1.18",
   "publisher": "geekyhacks",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GeekyHacks/yourcommanddynamicAgent_YCDA.git"
+  },
   "engines": {
     "vscode": "^1.110.0"
   },
@@ -23,8 +27,30 @@
       {
         "command": "ycda.reconcileFailedPilotCleanup",
         "title": "YCDA: Reconcile Failed Pilot Cleanup"
+      },
+      {
+        "command": "ycda.openOperatorConsole",
+        "title": "YCDA: Open Operator Console"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ycdaOperator",
+          "title": "YCDA Operator",
+          "icon": "$(hubot)"
+        }
+      ]
+    },
+    "views": {
+      "ycdaOperator": [
+        {
+          "id": "ycda.operatorConsole",
+          "name": "Operator Console",
+          "type": "webview"
+        }
+      ]
+    },
     "chatParticipants": [
       {
         "id": "ycda.agent",

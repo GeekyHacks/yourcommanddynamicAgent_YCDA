@@ -8,12 +8,12 @@
 // approval and never re-plans to bypass an unspecified business rule.
 
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
 const { inspectAction, REJECTION_MESSAGES } = require('./actionResponse');
 const { readModelResponse } = require('./modelResponseRunner');
 const { composeTaskPrompt } = require('./promptComposer');
 const { discoverRegistry } = require('./agentRegistry');
 const { createJobStore, PHASES } = require('./jobStore');
+const { parseJobSpec, initialJob } = require('./jobSpec');
 
 const PHASE_BUDGET = 8;
 const MAX_CONSECUTIVE_INVALID = 3;
@@ -22,71 +22,14 @@ const PHASE_INSTRUCTIONS = {
   plan: 'Phase plan: research the project (list and read files only) and record a concrete plan for the goal. This phase is read-only.',
   test: 'Phase test: write one meaningful failing test for the next planned slice, following repository test conventions.',
   implement: 'Phase implement: make the smallest change that makes the failing test pass.',
-  review: 'Phase review: self-review the implemented changes and run the security-review skill; fix CRITICAL findings first.',
-  verify: 'Phase verify: run focused checks, then the full test suites where authorized; report actual results and verification gaps.',
+  review:
+    'Phase review: self-review the implemented changes and run the security-review skill; fix CRITICAL findings first.',
+  verify:
+    'Phase verify: run focused checks, then the full test suites where authorized; report actual results and verification gaps.',
 };
 
-// The CLI submits a JSON job specification as the chat prompt for /run-job.
-// One job has exactly one role, selected at creation (resolved decision 1).
-function parseJobSpec(prompt) {
-  const text = typeof prompt === 'string' ? prompt.trim() : '';
-  if (!text.startsWith('{')) {
-    return {
-      error: 'run-job requires a JSON job specification: {"role":"...","skills":["..."],"goal":"..."}.',
-    };
-  }
-  let value;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return { error: 'The run-job job specification is not valid JSON.' };
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { error: 'The run-job job specification must be a JSON object.' };
-  }
-  if (typeof value.role !== 'string' || !value.role.trim()) {
-    return { error: 'The run-job job specification requires a non-empty "role" string.' };
-  }
-  const skills = value.skills === undefined ? [] : value.skills;
-  if (!Array.isArray(skills) || skills.some((skill) => typeof skill !== 'string')) {
-    return { error: 'The run-job job specification requires "skills" to be an array of strings.' };
-  }
-  if (typeof value.goal !== 'string' || !value.goal.trim()) {
-    return { error: 'The run-job job specification requires a non-empty "goal" string.' };
-  }
-  if (value.jobId !== undefined && (typeof value.jobId !== 'string' || !value.jobId.trim())) {
-    return { error: 'The run-job "jobId" must be a non-empty string when supplied.' };
-  }
-  if (value.decision !== undefined && (typeof value.decision !== 'string' || !value.decision.trim())) {
-    return { error: 'The run-job "decision" must be a non-empty string when supplied.' };
-  }
-  return {
-    spec: {
-      role: value.role.trim(),
-      skills: [...new Set(skills.map((skill) => skill.trim()).filter(Boolean))],
-      goal: value.goal.trim(),
-      jobId: value.jobId,
-      decision: typeof value.decision === 'string' ? value.decision.trim() : undefined,
-    },
-  };
-}
-
-function initialJob(spec) {
-  const now = new Date().toISOString();
-  return {
-    id: randomUUID(),
-    createdAt: now,
-    updatedAt: now,
-    status: 'running',
-    role: spec.role,
-    skills: spec.skills,
-    goal: spec.goal,
-    phase: 'plan',
-    turns: 0,
-    checkpoints: [],
-    blocked: null,
-  };
-}
+// The CLI submits a JSON job specification as the chat prompt for /run-job;
+// parsing and the initial persisted record live in jobSpec.js.
 
 function blockedMessage(job) {
   const decision = job.blocked?.decision || 'Unspecified missing decision or approval.';
@@ -97,15 +40,15 @@ function blockedMessage(job) {
   ].join('\n');
 }
 
-function terminalMessage(job, status) {
+function stoppedDecision(job, status) {
   const phase = job.phase || 'unknown';
   const notes = {
-    'cancelled': `YCDA job ${job.id} was cancelled during phase ${phase}. Resume to continue from this phase.`,
-    'timeout': `YCDA job ${job.id} stopped during phase ${phase} after the three-attempt model limit (90 seconds per attempt). Resume to continue.`,
-    'interrupted': `YCDA job ${job.id} was interrupted during phase ${phase}. No response completed; resume to continue.`,
-    'connection-failure': `YCDA job ${job.id} stopped during phase ${phase} after three model connection failures. Check your network or proxy, then resume.`,
+    cancelled: `The job was cancelled during phase ${phase}. Resume to continue from this phase.`,
+    timeout: `The model did not respond within the retry budget during phase ${phase}. Resume to continue.`,
+    interrupted: `The job was interrupted during phase ${phase}. Resume to continue.`,
+    'connection-failure': `The model connection failed during phase ${phase}. Check your network or proxy, then resume.`,
   };
-  return notes[status] || `YCDA job ${job.id} stopped during phase ${phase}.`;
+  return notes[status] || `The job stopped during phase ${phase}.`;
 }
 
 function summarizeTool(result) {
@@ -203,7 +146,8 @@ async function runPhase(job, phase, context, resumeDecision) {
     if (action.action === 'answer') {
       const answer = action.message.trim();
       if (answer.toUpperCase().startsWith('BLOCKED:')) {
-        const decision = answer.slice('BLOCKED:'.length).trim() || 'Unspecified missing decision or approval.';
+        const decision =
+          answer.slice('BLOCKED:'.length).trim() || 'Unspecified missing decision or approval.';
         return { status: 'blocked', turns, decision };
       }
       return { status: 'complete', turns, summary: answer };
@@ -229,10 +173,18 @@ async function runPhase(job, phase, context, resumeDecision) {
 
     let toolResult;
     if (phase === 'plan' && !['list_files', 'read_file'].includes(action.action)) {
-      toolResult = { ok: false, message: 'Plan phase is read-only and does not change files or run commands.' };
+      toolResult = {
+        ok: false,
+        message: 'Plan phase is read-only and does not change files or run commands.',
+      };
     } else {
       try {
-        toolResult = await context.requestTools.execute(action, context.folder, context.token, 'request');
+        toolResult = await context.requestTools.execute(
+          action,
+          context.folder,
+          context.token,
+          'request',
+        );
       } catch (error) {
         if (context.vscode.FileSystemError && error instanceof context.vscode.FileSystemError) {
           toolResult = { ok: false, message: `Workspace operation failed (${error.code}).` };
@@ -300,7 +252,9 @@ function createJobRunner(vscode, options = {}) {
       response.markdown(`YCDA could not load agent and skill definitions: ${error.message}`);
       return;
     }
-    const store = createJobStore(targetRoot);
+    const store = createJobStore(targetRoot, {
+      onWrite: (job) => options.jobEvents?.emitChange(targetRoot),
+    });
     let job;
     if (spec.jobId) {
       try {
@@ -372,9 +326,15 @@ function createJobRunner(vscode, options = {}) {
         return;
       }
       if (result.status !== 'complete') {
+        job.status = 'blocked';
+        job.awaiting = null;
+        job.blocked = {
+          decision: stoppedDecision(job, result.status),
+          at: new Date().toISOString(),
+        };
         job.updatedAt = new Date().toISOString();
         await store.save(job);
-        response.markdown(terminalMessage(job, result.status));
+        response.markdown(blockedMessage(job));
         return;
       }
       await store.checkpoint(job, phase, result.summary);
@@ -388,4 +348,4 @@ function createJobRunner(vscode, options = {}) {
   };
 }
 
-module.exports = { createJobRunner, parseJobSpec, PHASE_BUDGET };
+module.exports = { createJobRunner, parseJobSpec, initialJob, PHASE_BUDGET };

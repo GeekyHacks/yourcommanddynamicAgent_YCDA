@@ -78,7 +78,7 @@ function summarize(result) {
 }
 
 function createAgentHandler(vscode, tools, traceOptions = {}) {
-  const runJob = createJobRunner(vscode);
+  const runJob = createJobRunner(vscode, { jobEvents: traceOptions.jobEvents });
 
   async function run(
     request,

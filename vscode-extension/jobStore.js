@@ -14,6 +14,31 @@ const PHASES = ['plan', 'test', 'implement', 'review', 'verify'];
 const STATUSES = ['running', 'blocked', 'complete'];
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
+// On Windows, renaming a temp file over its destination can transiently fail
+// with EPERM/EBUSY when a reader (e.g. the console's polling list) holds the
+// destination open. Retry briefly with backoff so a live update never loses a
+// persisted record.
+const RENAME_RETRY_DELAYS_MS = [5, 10, 20, 40];
+
+async function renameWithRetry(temporary, filePath) {
+  let lastError;
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await fs.promises.rename(temporary, filePath);
+      return;
+    } catch (error) {
+      lastError = error;
+      const retryable =
+        error && (error.code === 'EPERM' || error.code === 'EBUSY' || error.code === 'EACCES');
+      if (!retryable || attempt === RENAME_RETRY_DELAYS_MS.length) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+  throw lastError;
+}
+
 function assertValidId(id) {
   if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
     throw new Error(`Invalid job id "${id}"; ids must match ${ID_PATTERN}.`);
@@ -30,7 +55,9 @@ function nextPhase(phase) {
 
 function assertNonEmptyString(value, label, record) {
   if (typeof value !== 'string' || !value.trim()) {
-    throw new Error(`Invalid job record${record ? ` ${record}` : ''}: ${label} must be a non-empty string.`);
+    throw new Error(
+      `Invalid job record${record ? ` ${record}` : ''}: ${label} must be a non-empty string.`,
+    );
   }
 }
 
@@ -47,7 +74,9 @@ function validateJob(job) {
     throw new Error(`Invalid job record ${job.id}: status must be one of ${STATUSES.join(', ')}.`);
   }
   if (![...PHASES, 'done'].includes(job.phase)) {
-    throw new Error(`Invalid job record ${job.id}: phase must be one of ${[...PHASES, 'done'].join(', ')}.`);
+    throw new Error(
+      `Invalid job record ${job.id}: phase must be one of ${[...PHASES, 'done'].join(', ')}.`,
+    );
   }
   if (!Array.isArray(job.skills) || job.skills.some((skill) => typeof skill !== 'string')) {
     throw new Error(`Invalid job record ${job.id}: skills must be an array of strings.`);
@@ -73,10 +102,17 @@ function validateJob(job) {
     assertNonEmptyString(job.blocked.decision, 'blocked decision', job.id);
     assertNonEmptyString(job.blocked.at, 'blocked at', job.id);
   }
+  if (job.awaiting !== null && job.awaiting !== undefined) {
+    if (!job.awaiting || typeof job.awaiting !== 'object' || Array.isArray(job.awaiting)) {
+      throw new Error(`Invalid job record ${job.id}: awaiting must be null or an object.`);
+    }
+    assertNonEmptyString(job.awaiting.kind, 'awaiting kind', job.id);
+    assertNonEmptyString(job.awaiting.at, 'awaiting at', job.id);
+  }
   return job;
 }
 
-function createJobStore(rootDir) {
+function createJobStore(rootDir, options = {}) {
   const jobsDir = path.join(rootDir, '.ycda', 'jobs');
 
   function pathFor(id) {
@@ -90,11 +126,12 @@ function createJobStore(rootDir) {
     const temporary = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await fs.promises.writeFile(temporary, `${JSON.stringify(job, null, 2)}\n`, 'utf8');
-      await fs.promises.rename(temporary, filePath);
+      await renameWithRetry(temporary, filePath);
     } catch (error) {
       await fs.promises.rm(temporary, { force: true }).catch(() => {});
       throw error;
     }
+    options.onWrite?.(job);
     return job;
   }
 

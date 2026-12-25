@@ -74,7 +74,10 @@ test('list returns persisted jobs and fails closed on any corrupt record', async
   await store.save(sampleJob({ id: 'job-b' }));
   await store.save(sampleJob({ id: 'job-a' }));
   const jobs = await store.list();
-  assert.deepEqual(jobs.map((job) => job.id), ['job-a', 'job-b']);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ['job-a', 'job-b'],
+  );
 
   fs.writeFileSync(store.pathFor('job-c'), '{broken', 'utf8');
   await assert.rejects(store.list(), /Corrupt job record/);
@@ -86,6 +89,15 @@ test('save and checkpoint reject invalid job records', async () => {
   const job = sampleJob({ status: 'wrong' });
   await assert.rejects(store.save(job), /status must be one of/);
   await assert.rejects(store.checkpoint(job, 'unknown-phase', 'x'), /Checkpoint phase must be/);
+});
+
+test('calls the onWrite callback after each successful write', async () => {
+  const writes = [];
+  const store = createJobStore(baseDir(), { onWrite: (job) => writes.push(job.id) });
+  await store.save(sampleJob({ id: 'job-w' }));
+  const job = sampleJob({ id: 'job-w' });
+  await store.checkpoint(job, 'plan', 'Planned');
+  assert.deepEqual(writes, ['job-w', 'job-w']);
 });
 
 test('rejects job ids that could traverse outside the jobs directory', async () => {
@@ -101,4 +113,17 @@ test('validateJob and nextPhase enforce the phase state machine', () => {
   assert.equal(nextPhase('done'), 'done');
   assert.throws(() => validateJob(null), /expected an object/);
   assert.equal(validateJob(sampleJob()).id, 'job-1');
+});
+
+test('validateJob accepts an awaiting object and rejects malformed awaiting', () => {
+  const valid = validateJob(
+    sampleJob({ awaiting: { kind: 'request-authorization', at: '2026-01-01T00:00:00.000Z' } }),
+  );
+  assert.equal(valid.awaiting.kind, 'request-authorization');
+  assert.throws(() => validateJob(sampleJob({ awaiting: {} })), /awaiting kind/);
+  assert.throws(() => validateJob(sampleJob({ awaiting: { kind: 'x' } })), /awaiting at/);
+  assert.throws(
+    () => validateJob(sampleJob({ awaiting: 'nope' })),
+    /awaiting must be null or an object/,
+  );
 });
